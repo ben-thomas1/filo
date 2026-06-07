@@ -1,0 +1,108 @@
+#include "config.h"
+#include "ui/listview.h"
+
+#include <assert.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void make_file(const char *path) {
+    int fd = open(path, O_CREAT | O_WRONLY, 0600);
+    assert(fd >= 0);
+    assert(write(fd, "x", 1) == 1);
+    assert(close(fd) == 0);
+}
+
+static size_t index_of(const App *a, const char *name) {
+    for (size_t i = 0; i < a->n_entries; i++) {
+        if (strcmp(a->entries[i].name, name) == 0) {
+            return i;
+        }
+    }
+    assert(false);
+}
+
+static size_t selected_count(const App *a) {
+    size_t n = 0;
+    for (size_t i = 0; i < a->n_entries; i++) {
+        n += a->entries[i].selected ? 1u : 0u;
+    }
+    return n;
+}
+
+int main(void) {
+    char tmpl[] = "/tmp/filo-test-listview-XXXXXX";
+    char *root = mkdtemp(tmpl);
+    assert(root);
+
+    char sub[PATH_MAX];
+    snprintf(sub, sizeof sub, "%s/sub", root);
+    assert(mkdir(sub, 0700) == 0);
+
+    char a_file[PATH_MAX];
+    snprintf(a_file, sizeof a_file, "%s/a.txt", root);
+    make_file(a_file);
+
+    char b_file[PATH_MAX];
+    snprintf(b_file, sizeof b_file, "%s/b.txt", root);
+    make_file(b_file);
+
+    Arena arena = arena_create(PER_DIR_BYTES);
+    App a;
+    assert(app_init(&a, &arena, root) == 0);
+
+    listview_set_layout((ListLayout){
+        .row_h = 10.0f,
+        .x_name = 0.0f,
+        .x_size = 100.0f,
+        .x_date = 200.0f,
+        .top = 5.0f,
+        .viewport_w = 300.0f,
+        .viewport_h = 20.0f,
+    });
+
+    assert(listview_hit(&a, 1.0, 4.0) == -1);
+    assert(listview_hit(&a, 1.0, 5.0) == 0);
+    assert(listview_hit(&a, 1.0, 14.9) == 0);
+    assert(listview_hit(&a, 1.0, 15.0) == 1);
+
+    listview_click(&a, 1.0, 15.0, false, false);
+    assert(a.cursor == 1);
+    assert(a.entries[1].selected);
+    assert(selected_count(&a) == 1);
+
+    listview_click(&a, 1.0, 25.0, true, false);
+    assert(a.cursor == 2);
+    assert(selected_count(&a) == 2);
+
+    listview_click(&a, 1.0, 15.0, false, true);
+    assert(!a.entries[1].selected);
+    assert(selected_count(&a) == 1);
+
+    listview_scroll(&a, -100.0);
+    assert(a.scroll_px == 10);
+    assert(listview_hit(&a, 1.0, 5.0) == 1);
+
+    Vertex verts[18] = {};
+    Batch b = { .out = verts, .cap = 18, .white_u = 0.5f, .white_v = 0.5f };
+    r2d_begin(&b, 0);
+    listview_emit(&b, &a);
+    assert(r2d_end(&b) > 0);
+
+    size_t sub_i = index_of(&a, "sub");
+    listview_activate(&a, sub_i);
+    assert(strcmp(a.cwd, sub) == 0);
+
+    arena_destroy(&arena);
+
+    assert(unlink(a_file) == 0);
+    assert(unlink(b_file) == 0);
+    assert(rmdir(sub) == 0);
+    assert(rmdir(root) == 0);
+
+    return 0;
+}

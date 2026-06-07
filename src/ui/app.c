@@ -1,6 +1,7 @@
 #include "ui/app.h"
 
 #include "fs/path.h"
+#include "platform/platform.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -150,4 +151,15 @@ void app_toggle_hidden(App *a) {
 
     a->show_hidden = !a->show_hidden;
     (void)app_set_cwd(a, a->cwd);
+}
+
+int app_open_file(const App *a, const char *name) {
+    if (!a || !name) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    char joined[PATH_MAX];
+    path_join(joined, a->cwd, name);
+    return platform_open_file(joined);
 }

@@ -38,5 +38,6 @@ void app_back(App *a);
 void app_forward(App *a);
 void app_set_sort(App *a, SortMode s);
 void app_toggle_hidden(App *a);
+[[nodiscard]] int app_open_file(const App *a, const char *name);
 
 #endif

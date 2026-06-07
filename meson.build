@@ -20,6 +20,7 @@ core_sources = files(
   'src/fs/path.c',
   'src/gfx/renderer2d.c',
   'src/ui/app.c',
+  'src/ui/listview.c',
   platform_src,
 )
 
@@ -60,7 +61,13 @@ test_renderer2d = executable('test_renderer2d',
   dependencies: filo_core_dep,
 )
 
+test_listview = executable('test_listview',
+  'tests/test_listview.c',
+  dependencies: filo_core_dep,
+)
+
 test('path', test_path)
 test('dir', test_dir)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
+test('listview', test_listview)
