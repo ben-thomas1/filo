@@ -1,0 +1,66 @@
+project('filo', 'c',
+  default_options: ['c_std=c23', 'warning_level=2'])
+
+add_project_arguments(
+  ['-D_DEFAULT_SOURCE', '-D_POSIX_C_SOURCE=200809L'],
+  language: 'c',
+)
+
+cc = meson.get_compiler('c')
+m = cc.find_library('m', required: false)
+
+src_inc = include_directories('src')
+
+sys = host_machine.system()
+platform_src = sys == 'darwin' ? 'src/platform/platform_macos.c' : 'src/platform/platform_linux.c'
+
+core_sources = files(
+  'src/memory.c',
+  'src/fs/dir.c',
+  'src/fs/path.c',
+  'src/gfx/renderer2d.c',
+  'src/ui/app.c',
+  platform_src,
+)
+
+filo_core = static_library('filo_core',
+  core_sources,
+  include_directories: src_inc,
+  dependencies: [m],
+)
+
+filo_core_dep = declare_dependency(
+  include_directories: src_inc,
+  link_with: filo_core,
+  dependencies: [m],
+)
+
+executable('filo',
+  'src/main.c',
+  dependencies: filo_core_dep,
+)
+
+test_path = executable('test_path',
+  'tests/test_path.c',
+  dependencies: filo_core_dep,
+)
+
+test_dir = executable('test_dir',
+  'tests/test_dir.c',
+  dependencies: filo_core_dep,
+)
+
+test_app = executable('test_app',
+  'tests/test_app.c',
+  dependencies: filo_core_dep,
+)
+
+test_renderer2d = executable('test_renderer2d',
+  'tests/test_renderer2d.c',
+  dependencies: filo_core_dep,
+)
+
+test('path', test_path)
+test('dir', test_dir)
+test('app', test_app)
+test('renderer2d', test_renderer2d)

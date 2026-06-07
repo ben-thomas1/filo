@@ -1,0 +1,11 @@
+#ifndef FILO_CONFIG_H
+#define FILO_CONFIG_H
+
+#define MAX_FRAMES_IN_FLIGHT 2
+#define MAX_VISIBLE_QUADS 65536
+#define MAX_HISTORY 256
+#define ATLAS_W 1024
+#define ATLAS_H 512
+#define PER_DIR_BYTES (256u * 1024u * 1024u)
+
+#endif
