@@ -1,0 +1,557 @@
+#include "gfx/vk_context.h"
+
+#include "platform/platform.h"
+#include "ui/app.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+static void framebuffer_size_cb(GLFWwindow *window, int width, int height) {
+    (void)width;
+    (void)height;
+    VkContext *c = glfwGetWindowUserPointer(window);
+    if (c) {
+        c->framebuffer_resized = true;
+        app.dirty = true;
+    }
+}
+
+static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mods) {
+    (void)scancode;
+    (void)mods;
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    }
+}
+
+static bool vk_ok(VkResult r, const char *what) {
+    if (r == VK_SUCCESS) {
+        return true;
+    }
+    fprintf(stderr, "filo: %s failed: VkResult %d\n", what, r);
+    errno = EIO;
+    return false;
+}
+
+static VkExtent2D choose_extent(VkContext *c, const VkSurfaceCapabilitiesKHR *caps) {
+    if (caps->currentExtent.width != UINT32_MAX) {
+        return caps->currentExtent;
+    }
+
+    int w = 0;
+    int h = 0;
+    glfwGetFramebufferSize(c->window, &w, &h);
+    VkExtent2D e = { .width = (uint32_t)w, .height = (uint32_t)h };
+
+    if (e.width < caps->minImageExtent.width) {
+        e.width = caps->minImageExtent.width;
+    }
+    if (e.width > caps->maxImageExtent.width) {
+        e.width = caps->maxImageExtent.width;
+    }
+    if (e.height < caps->minImageExtent.height) {
+        e.height = caps->minImageExtent.height;
+    }
+    if (e.height > caps->maxImageExtent.height) {
+        e.height = caps->maxImageExtent.height;
+    }
+    return e;
+}
+
+static VkSurfaceFormatKHR choose_format(VkContext *c) {
+    uint32_t n = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(c->phys, c->surface, &n, NULL);
+
+    VkSurfaceFormatKHR formats[64];
+    if (n > 64) {
+        n = 64;
+    }
+    vkGetPhysicalDeviceSurfaceFormatsKHR(c->phys, c->surface, &n, formats);
+
+    for (uint32_t i = 0; i < n; i++) {
+        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM &&
+            formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            return formats[i];
+        }
+    }
+    return formats[0];
+}
+
+static void destroy_swapchain_objects(VkContext *c) {
+    for (uint32_t i = 0; i < c->image_count; i++) {
+        if (c->framebuffers[i]) {
+            vkDestroyFramebuffer(c->device, c->framebuffers[i], NULL);
+            c->framebuffers[i] = VK_NULL_HANDLE;
+        }
+        if (c->views[i]) {
+            vkDestroyImageView(c->device, c->views[i], NULL);
+            c->views[i] = VK_NULL_HANDLE;
+        }
+    }
+    if (c->render_pass) {
+        vkDestroyRenderPass(c->device, c->render_pass, NULL);
+        c->render_pass = VK_NULL_HANDLE;
+    }
+    if (c->swapchain) {
+        vkDestroySwapchainKHR(c->device, c->swapchain, NULL);
+        c->swapchain = VK_NULL_HANDLE;
+    }
+    c->image_count = 0;
+}
+
+static int create_render_pass(VkContext *c) {
+    VkAttachmentDescription color = {
+        .format = c->swapchain_format,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    };
+    VkAttachmentReference color_ref = {
+        .attachment = 0,
+        .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+    VkSubpassDescription subpass = {
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &color_ref,
+    };
+    VkSubpassDependency dep = {
+        .srcSubpass = VK_SUBPASS_EXTERNAL,
+        .dstSubpass = 0,
+        .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+        .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+    };
+    VkRenderPassCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &color,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+        .dependencyCount = 1,
+        .pDependencies = &dep,
+    };
+    return vk_ok(vkCreateRenderPass(c->device, &ci, NULL, &c->render_pass),
+                 "vkCreateRenderPass") ? 0 : -1;
+}
+
+static int create_swapchain(VkContext *c) {
+    VkSurfaceCapabilitiesKHR caps;
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c->phys, c->surface, &caps);
+
+    VkSurfaceFormatKHR format = choose_format(c);
+    c->swapchain_format = format.format;
+    c->extent = choose_extent(c, &caps);
+
+    uint32_t want = caps.minImageCount + 1;
+    if (caps.maxImageCount > 0 && want > caps.maxImageCount) {
+        want = caps.maxImageCount;
+    }
+    if (want > MAX_SWAPCHAIN_IMAGES) {
+        want = MAX_SWAPCHAIN_IMAGES;
+    }
+
+    VkSwapchainCreateInfoKHR ci = {
+        .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+        .surface = c->surface,
+        .minImageCount = want,
+        .imageFormat = c->swapchain_format,
+        .imageColorSpace = format.colorSpace,
+        .imageExtent = c->extent,
+        .imageArrayLayers = 1,
+        .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .preTransform = caps.currentTransform,
+        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+        .clipped = VK_TRUE,
+    };
+    if (!vk_ok(vkCreateSwapchainKHR(c->device, &ci, NULL, &c->swapchain),
+               "vkCreateSwapchainKHR")) {
+        return -1;
+    }
+
+    uint32_t n = MAX_SWAPCHAIN_IMAGES;
+    if (!vk_ok(vkGetSwapchainImagesKHR(c->device, c->swapchain, &n, c->images),
+               "vkGetSwapchainImagesKHR")) {
+        return -1;
+    }
+    c->image_count = n;
+
+    for (uint32_t i = 0; i < c->image_count; i++) {
+        VkImageViewCreateInfo vci = {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image = c->images[i],
+            .viewType = VK_IMAGE_VIEW_TYPE_2D,
+            .format = c->swapchain_format,
+            .components = {
+                .r = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .g = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .b = VK_COMPONENT_SWIZZLE_IDENTITY,
+                .a = VK_COMPONENT_SWIZZLE_IDENTITY,
+            },
+            .subresourceRange = {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        };
+        if (!vk_ok(vkCreateImageView(c->device, &vci, NULL, &c->views[i]),
+                   "vkCreateImageView")) {
+            return -1;
+        }
+    }
+
+    if (create_render_pass(c) != 0) {
+        return -1;
+    }
+
+    for (uint32_t i = 0; i < c->image_count; i++) {
+        VkFramebufferCreateInfo fci = {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .renderPass = c->render_pass,
+            .attachmentCount = 1,
+            .pAttachments = &c->views[i],
+            .width = c->extent.width,
+            .height = c->extent.height,
+            .layers = 1,
+        };
+        if (!vk_ok(vkCreateFramebuffer(c->device, &fci, NULL, &c->framebuffers[i]),
+                   "vkCreateFramebuffer")) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int create_instance(VkContext *c) {
+    uint32_t glfw_n = 0;
+    const char **glfw_exts = glfwGetRequiredInstanceExtensions(&glfw_n);
+    if (!glfw_exts) {
+        errno = ENOSYS;
+        return -1;
+    }
+
+    uint32_t platform_n = 0;
+    const char **platform_exts = platform_vk_instance_extensions(&platform_n);
+    const char *exts[32];
+    uint32_t n_exts = 0;
+    for (uint32_t i = 0; i < glfw_n && n_exts < 32; i++) {
+        exts[n_exts++] = glfw_exts[i];
+    }
+    for (uint32_t i = 0; i < platform_n && n_exts < 32; i++) {
+        exts[n_exts++] = platform_exts[i];
+    }
+
+    VkApplicationInfo app_info = {
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "filo",
+        .applicationVersion = VK_MAKE_VERSION(0, 1, 0),
+        .pEngineName = "filo",
+        .engineVersion = VK_MAKE_VERSION(0, 1, 0),
+        .apiVersion = VK_API_VERSION_1_0,
+    };
+    VkInstanceCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .flags = platform_vk_instance_flags(),
+        .pApplicationInfo = &app_info,
+        .enabledExtensionCount = n_exts,
+        .ppEnabledExtensionNames = exts,
+    };
+    return vk_ok(vkCreateInstance(&ci, NULL, &c->instance), "vkCreateInstance") ? 0 : -1;
+}
+
+static bool device_supports_swapchain(VkPhysicalDevice phys) {
+    uint32_t n = 0;
+    vkEnumerateDeviceExtensionProperties(phys, NULL, &n, NULL);
+    VkExtensionProperties props[128];
+    if (n > 128) {
+        n = 128;
+    }
+    vkEnumerateDeviceExtensionProperties(phys, NULL, &n, props);
+    for (uint32_t i = 0; i < n; i++) {
+        if (strcmp(props[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int pick_device(VkContext *c) {
+    uint32_t n = 0;
+    vkEnumeratePhysicalDevices(c->instance, &n, NULL);
+    VkPhysicalDevice devices[32];
+    if (n > 32) {
+        n = 32;
+    }
+    vkEnumeratePhysicalDevices(c->instance, &n, devices);
+
+    for (uint32_t i = 0; i < n; i++) {
+        if (!device_supports_swapchain(devices[i])) {
+            continue;
+        }
+
+        uint32_t qn = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &qn, NULL);
+        VkQueueFamilyProperties queues[64];
+        if (qn > 64) {
+            qn = 64;
+        }
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &qn, queues);
+
+        for (uint32_t q = 0; q < qn; q++) {
+            VkBool32 present = VK_FALSE;
+            vkGetPhysicalDeviceSurfaceSupportKHR(devices[i], q, c->surface, &present);
+            if ((queues[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
+                c->phys = devices[i];
+                c->queue_family = q;
+                return 0;
+            }
+        }
+    }
+
+    fprintf(stderr, "filo: no suitable Vulkan device found\n");
+    errno = ENODEV;
+    return -1;
+}
+
+static int create_device(VkContext *c) {
+    float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+        .queueFamilyIndex = c->queue_family,
+        .queueCount = 1,
+        .pQueuePriorities = &priority,
+    };
+
+    uint32_t platform_n = 0;
+    const char **platform_exts = platform_vk_device_extensions(&platform_n);
+    const char *exts[16] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    uint32_t n_exts = 1;
+    for (uint32_t i = 0; i < platform_n && n_exts < 16; i++) {
+        exts[n_exts++] = platform_exts[i];
+    }
+
+    VkDeviceCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+        .queueCreateInfoCount = 1,
+        .pQueueCreateInfos = &qci,
+        .enabledExtensionCount = n_exts,
+        .ppEnabledExtensionNames = exts,
+    };
+    if (!vk_ok(vkCreateDevice(c->phys, &ci, NULL, &c->device), "vkCreateDevice")) {
+        return -1;
+    }
+    vkGetDeviceQueue(c->device, c->queue_family, 0, &c->queue);
+    return 0;
+}
+
+static int create_commands_and_sync(VkContext *c) {
+    VkCommandPoolCreateInfo pci = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+        .queueFamilyIndex = c->queue_family,
+    };
+    if (!vk_ok(vkCreateCommandPool(c->device, &pci, NULL, &c->cmd_pool),
+               "vkCreateCommandPool")) {
+        return -1;
+    }
+
+    VkCommandBufferAllocateInfo cai = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = c->cmd_pool,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+        .commandBufferCount = MAX_FRAMES_IN_FLIGHT,
+    };
+    if (!vk_ok(vkAllocateCommandBuffers(c->device, &cai, c->cmd),
+               "vkAllocateCommandBuffers")) {
+        return -1;
+    }
+
+    VkSemaphoreCreateInfo sci = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+    VkFenceCreateInfo fci = {
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+        .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+    };
+    for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        if (!vk_ok(vkCreateSemaphore(c->device, &sci, NULL, &c->image_available[i]),
+                   "vkCreateSemaphore") ||
+            !vk_ok(vkCreateSemaphore(c->device, &sci, NULL, &c->render_finished[i]),
+                   "vkCreateSemaphore") ||
+            !vk_ok(vkCreateFence(c->device, &fci, NULL, &c->in_flight[i]),
+                   "vkCreateFence")) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int record_clear_commands(VkContext *c, uint32_t frame, uint32_t img) {
+    VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    if (!vk_ok(vkBeginCommandBuffer(c->cmd[frame], &bi), "vkBeginCommandBuffer")) {
+        return -1;
+    }
+
+    VkClearValue clear = { .color = { .float32 = { 0.06f, 0.07f, 0.08f, 1.0f } } };
+    VkRenderPassBeginInfo ri = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = c->render_pass,
+        .framebuffer = c->framebuffers[img],
+        .renderArea = { .offset = { 0, 0 }, .extent = c->extent },
+        .clearValueCount = 1,
+        .pClearValues = &clear,
+    };
+    vkCmdBeginRenderPass(c->cmd[frame], &ri, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdEndRenderPass(c->cmd[frame]);
+
+    return vk_ok(vkEndCommandBuffer(c->cmd[frame]), "vkEndCommandBuffer") ? 0 : -1;
+}
+
+int vk_context_init(VkContext *c, int w, int h, const char *title) {
+    if (!c) {
+        errno = EINVAL;
+        return -1;
+    }
+    *c = (VkContext){};
+
+    if (!glfwInit()) {
+        errno = ENOSYS;
+        return -1;
+    }
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    c->window = glfwCreateWindow(w, h, title, NULL, NULL);
+    if (!c->window) {
+        errno = ENOSYS;
+        vk_context_destroy(c);
+        return -1;
+    }
+    glfwSetWindowUserPointer(c->window, c);
+    glfwSetFramebufferSizeCallback(c->window, framebuffer_size_cb);
+    glfwSetKeyCallback(c->window, key_cb);
+
+    if (create_instance(c) != 0 ||
+        !vk_ok(glfwCreateWindowSurface(c->instance, c->window, NULL, &c->surface),
+               "glfwCreateWindowSurface") ||
+        pick_device(c) != 0 ||
+        create_device(c) != 0 ||
+        create_swapchain(c) != 0 ||
+        create_commands_and_sync(c) != 0) {
+        vk_context_destroy(c);
+        return -1;
+    }
+    return 0;
+}
+
+void recreate_swapchain(VkContext *c) {
+    int w = 0;
+    int h = 0;
+    glfwGetFramebufferSize(c->window, &w, &h);
+    while (w == 0 || h == 0) {
+        glfwWaitEvents();
+        glfwGetFramebufferSize(c->window, &w, &h);
+    }
+
+    vkDeviceWaitIdle(c->device);
+    destroy_swapchain_objects(c);
+    (void)create_swapchain(c);
+    c->framebuffer_resized = false;
+    app.dirty = true;
+}
+
+void render_frame(VkContext *c) {
+    uint32_t f = c->frame;
+    vkWaitForFences(c->device, 1, &c->in_flight[f], VK_TRUE, UINT64_MAX);
+
+    uint32_t img = 0;
+    VkResult r = vkAcquireNextImageKHR(c->device, c->swapchain, UINT64_MAX,
+                                       c->image_available[f], VK_NULL_HANDLE, &img);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+        recreate_swapchain(c);
+        return;
+    }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
+        (void)vk_ok(r, "vkAcquireNextImageKHR");
+        return;
+    }
+
+    vkResetFences(c->device, 1, &c->in_flight[f]);
+    vkResetCommandBuffer(c->cmd[f], 0);
+    if (record_clear_commands(c, f, img) != 0) {
+        return;
+    }
+
+    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSubmitInfo si = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &c->image_available[f],
+        .pWaitDstStageMask = &wait_stage,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &c->cmd[f],
+        .signalSemaphoreCount = 1,
+        .pSignalSemaphores = &c->render_finished[f],
+    };
+    if (!vk_ok(vkQueueSubmit(c->queue, 1, &si, c->in_flight[f]), "vkQueueSubmit")) {
+        return;
+    }
+
+    VkPresentInfoKHR pi = {
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &c->render_finished[f],
+        .swapchainCount = 1,
+        .pSwapchains = &c->swapchain,
+        .pImageIndices = &img,
+    };
+    r = vkQueuePresentKHR(c->queue, &pi);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR || c->framebuffer_resized) {
+        recreate_swapchain(c);
+    } else {
+        (void)vk_ok(r, "vkQueuePresentKHR");
+    }
+
+    c->frame = (f + 1) % MAX_FRAMES_IN_FLIGHT;
+}
+
+void vk_context_destroy(VkContext *c) {
+    if (!c) {
+        return;
+    }
+    if (c->device) {
+        vkDeviceWaitIdle(c->device);
+        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+            if (c->in_flight[i]) {
+                vkDestroyFence(c->device, c->in_flight[i], NULL);
+            }
+            if (c->render_finished[i]) {
+                vkDestroySemaphore(c->device, c->render_finished[i], NULL);
+            }
+            if (c->image_available[i]) {
+                vkDestroySemaphore(c->device, c->image_available[i], NULL);
+            }
+        }
+        if (c->cmd_pool) {
+            vkDestroyCommandPool(c->device, c->cmd_pool, NULL);
+        }
+        destroy_swapchain_objects(c);
+        vkDestroyDevice(c->device, NULL);
+    }
+    if (c->surface) {
+        vkDestroySurfaceKHR(c->instance, c->surface, NULL);
+    }
+    if (c->instance) {
+        vkDestroyInstance(c->instance, NULL);
+    }
+    if (c->window) {
+        glfwDestroyWindow(c->window);
+    }
+    glfwTerminate();
+    *c = (VkContext){};
+}

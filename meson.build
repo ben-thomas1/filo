@@ -8,6 +8,8 @@ add_project_arguments(
 
 cc = meson.get_compiler('c')
 m = cc.find_library('m', required: false)
+glfw = dependency('glfw3')
+vk = dependency('vulkan')
 
 src_inc = include_directories('src')
 
@@ -38,7 +40,8 @@ filo_core_dep = declare_dependency(
 
 executable('filo',
   'src/main.c',
-  dependencies: filo_core_dep,
+  'src/gfx/vk_context.c',
+  dependencies: [filo_core_dep, glfw, vk],
 )
 
 test_path = executable('test_path',

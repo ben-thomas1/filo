@@ -1,23 +1,11 @@
 #include "config.h"
+#include "gfx/vk_context.h"
 #include "memory.h"
 #include "ui/app.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
-
-static const char *entry_type_name(EntryType type) {
-    switch (type) {
-    case ENTRY_FILE:
-        return "file";
-    case ENTRY_DIR:
-        return "dir";
-    case ENTRY_OTHER:
-        return "other";
-    }
-    return "other";
-}
 
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : ".";
@@ -29,14 +17,23 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    for (size_t i = 0; i < app.n_entries; i++) {
-        printf("%-5s %10lld %s%s\n",
-               entry_type_name(app.entries[i].type),
-               (long long)app.entries[i].size,
-               app.entries[i].name,
-               app.entries[i].is_symlink ? "@" : "");
+    VkContext vk;
+    if (vk_context_init(&vk, 1024, 768, "filo") != 0) {
+        fprintf(stderr, "filo: cannot initialize Vulkan window: %s\n", strerror(errno));
+        arena_destroy(&arena);
+        return 1;
     }
 
+    app.dirty = true;
+    while (!glfwWindowShouldClose(vk.window)) {
+        if (app.dirty) {
+            render_frame(&vk);
+            app.dirty = false;
+        }
+        glfwWaitEvents();
+    }
+
+    vk_context_destroy(&vk);
     arena_destroy(&arena);
     return 0;
 }

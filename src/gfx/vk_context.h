@@ -1,0 +1,41 @@
+#ifndef FILO_GFX_VK_CONTEXT_H
+#define FILO_GFX_VK_CONTEXT_H
+
+#include "config.h"
+
+#define GLFW_INCLUDE_VULKAN
+#include <GLFW/glfw3.h>
+
+typedef struct {
+    GLFWwindow *window;
+    VkInstance instance;
+    VkSurfaceKHR surface;
+    VkPhysicalDevice phys;
+    VkDevice device;
+    uint32_t queue_family;
+    VkQueue queue;
+
+    VkSwapchainKHR swapchain;
+    VkFormat swapchain_format;
+    VkExtent2D extent;
+    uint32_t image_count;
+    VkImage images[MAX_SWAPCHAIN_IMAGES];
+    VkImageView views[MAX_SWAPCHAIN_IMAGES];
+    VkRenderPass render_pass;
+    VkFramebuffer framebuffers[MAX_SWAPCHAIN_IMAGES];
+
+    VkCommandPool cmd_pool;
+    VkCommandBuffer cmd[MAX_FRAMES_IN_FLIGHT];
+    VkSemaphore image_available[MAX_FRAMES_IN_FLIGHT];
+    VkSemaphore render_finished[MAX_FRAMES_IN_FLIGHT];
+    VkFence in_flight[MAX_FRAMES_IN_FLIGHT];
+    uint32_t frame;
+    bool framebuffer_resized;
+} VkContext;
+
+[[nodiscard]] int vk_context_init(VkContext *c, int w, int h, const char *title);
+void vk_context_destroy(VkContext *c);
+void recreate_swapchain(VkContext *c);
+void render_frame(VkContext *c);
+
+#endif
