@@ -11,7 +11,9 @@
 typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
+    size_t typed_len;
     bool typing;
+    char status[PATH_MAX];
 
     char history[MAX_HISTORY][PATH_MAX];
     int history_len;
@@ -38,6 +40,13 @@ void app_back(App *a);
 void app_forward(App *a);
 void app_set_sort(App *a, SortMode s);
 void app_toggle_hidden(App *a);
+void app_refresh(App *a);
+void app_home(App *a);
+void app_begin_typed(App *a, const char *prefix);
+void app_cancel_typed(App *a);
+void app_typed_backspace(App *a);
+void app_typed_codepoint(App *a, unsigned int codepoint);
+void app_set_status(App *a, const char *fmt, ...);
 [[nodiscard]] int app_open_file(const App *a, const char *name);
 
 #endif

@@ -1,13 +1,13 @@
 #include "gfx/text.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
-#include <stb/stb_truetype.h>
+#include "stb_truetype.h"
 
 #include <errno.h>
 #include <string.h>
 
 static const unsigned char font_ttf[] = {
-#embed "DejaVuSansMono.ttf"
+#embed "font.ttf"
 };
 
 static uint8_t atlas_pixels[ATLAS_W * ATLAS_H];

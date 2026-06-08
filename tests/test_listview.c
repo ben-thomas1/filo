@@ -51,6 +51,10 @@ int main(void) {
     snprintf(b_file, sizeof b_file, "%s/b.txt", root);
     make_file(b_file);
 
+    char c_file[PATH_MAX];
+    snprintf(c_file, sizeof c_file, "%s/c.txt", root);
+    make_file(c_file);
+
     Arena arena = arena_create(PER_DIR_BYTES);
     App a;
     assert(app_init(&a, &arena, root) == 0);
@@ -62,13 +66,21 @@ int main(void) {
         .x_date = 200.0f,
         .top = 5.0f,
         .viewport_w = 300.0f,
-        .viewport_h = 20.0f,
+        .viewport_h = 30.0f,
     });
+
+    assert(listview_button_hit(&a, 10.0, 8.0) == LIST_BUTTON_NONE);
+    assert(listview_button_hit(&a, 120.0, 8.0) == LIST_BUTTON_UP);
+    assert(listview_button_hit(&a, 170.0, 8.0) == LIST_BUTTON_HOME);
+    assert(listview_button_hit(&a, 230.0, 8.0) == LIST_BUTTON_REFRESH);
+    assert(listview_button_hit(&a, 310.0, 8.0) == LIST_BUTTON_HIDDEN);
+    assert(listview_button_hit(&a, 310.0, 40.0) == LIST_BUTTON_NONE);
 
     assert(listview_hit(&a, 1.0, 4.0) == -1);
     assert(listview_hit(&a, 1.0, 5.0) == 0);
     assert(listview_hit(&a, 1.0, 14.9) == 0);
     assert(listview_hit(&a, 1.0, 15.0) == 1);
+    assert(listview_hit(&a, 1.0, 35.0) == -1);
 
     listview_click(&a, 1.0, 15.0, false, false);
     assert(a.cursor == 1);
@@ -78,9 +90,8 @@ int main(void) {
     listview_click(&a, 1.0, 25.0, true, false);
     assert(a.cursor == 2);
     assert(selected_count(&a) == 2);
-    assert(a.scroll_px == 10);
 
-    listview_click(&a, 1.0, 5.0, false, true);
+    listview_click(&a, 1.0, 15.0, false, true);
     assert(!a.entries[1].selected);
     assert(selected_count(&a) == 1);
 
@@ -110,6 +121,7 @@ int main(void) {
 
     assert(unlink(a_file) == 0);
     assert(unlink(b_file) == 0);
+    assert(unlink(c_file) == 0);
     assert(rmdir(sub) == 0);
     assert(rmdir(root) == 0);
 

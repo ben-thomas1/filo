@@ -4,8 +4,10 @@
 #include "platform/platform.h"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 App app;
 
@@ -18,15 +20,20 @@ static void copy_path(char out[PATH_MAX], const char *in) {
 static int app_set_cwd(App *a, const char *path) {
     char real[PATH_MAX];
     if (path_canonical(real, path) != 0) {
+        app_set_status(a, "%s: %s", path, strerror(errno));
         return -1;
     }
     if (list_dir(g_arena, real, a->sort, a->show_hidden, &a->entries, &a->n_entries) != 0) {
+        app_set_status(a, "%s: %s", real, strerror(errno));
         return -1;
     }
 
     copy_path(a->cwd, real);
+    copy_path(a->typed, real);
+    a->typed_len = strlen(a->typed);
     a->scroll_px = 0;
     a->cursor = a->n_entries > 0 ? 0 : -1;
+    a->status[0] = '\0';
     a->dirty = true;
     return 0;
 }
@@ -110,6 +117,8 @@ void app_go_typed(App *a) {
     if (app_set_cwd(a, target) == 0) {
         history_push_current(a);
         a->typing = false;
+    } else {
+        a->dirty = true;
     }
 }
 
@@ -153,6 +162,88 @@ void app_toggle_hidden(App *a) {
     (void)app_set_cwd(a, a->cwd);
 }
 
+void app_refresh(App *a) {
+    if (!a) {
+        return;
+    }
+
+    (void)app_set_cwd(a, a->cwd);
+}
+
+void app_home(App *a) {
+    if (!a) {
+        return;
+    }
+
+    const char *home = getenv("HOME");
+    if (!home || home[0] == '\0') {
+        app_set_status(a, "HOME is not set");
+        return;
+    }
+
+    if (app_set_cwd(a, home) == 0) {
+        history_push_current(a);
+    }
+}
+
+void app_begin_typed(App *a, const char *prefix) {
+    if (!a) {
+        return;
+    }
+
+    a->typing = true;
+    if (prefix) {
+        copy_path(a->typed, prefix);
+    } else {
+        copy_path(a->typed, a->cwd);
+    }
+    a->typed_len = strlen(a->typed);
+    a->dirty = true;
+}
+
+void app_cancel_typed(App *a) {
+    if (!a) {
+        return;
+    }
+
+    a->typing = false;
+    copy_path(a->typed, a->cwd);
+    a->typed_len = strlen(a->typed);
+    a->dirty = true;
+}
+
+void app_typed_backspace(App *a) {
+    if (!a || !a->typing || a->typed_len == 0) {
+        return;
+    }
+
+    a->typed[--a->typed_len] = '\0';
+    a->dirty = true;
+}
+
+void app_typed_codepoint(App *a, unsigned int codepoint) {
+    if (!a || !a->typing || codepoint < 0x20 || codepoint > 0x7e ||
+        a->typed_len + 1 >= PATH_MAX) {
+        return;
+    }
+
+    a->typed[a->typed_len++] = (char)codepoint;
+    a->typed[a->typed_len] = '\0';
+    a->dirty = true;
+}
+
+void app_set_status(App *a, const char *fmt, ...) {
+    if (!a || !fmt) {
+        return;
+    }
+
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(a->status, sizeof a->status, fmt, ap);
+    va_end(ap);
+    a->dirty = true;
+}
+
 int app_open_file(const App *a, const char *name) {
     if (!a || !name) {
         errno = EINVAL;
@@ -161,5 +252,9 @@ int app_open_file(const App *a, const char *name) {
 
     char joined[PATH_MAX];
     path_join(joined, a->cwd, name);
-    return platform_open_file(joined);
+    int rc = platform_open_file(joined);
+    if (rc != 0) {
+        app_set_status((App *)a, "%s: %s", joined, strerror(errno));
+    }
+    return rc;
 }

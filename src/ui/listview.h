@@ -17,14 +17,26 @@ typedef struct {
     float viewport_h;
 } ListLayout;
 
+typedef enum {
+    LIST_BUTTON_NONE,
+    LIST_BUTTON_BACK,
+    LIST_BUTTON_FORWARD,
+    LIST_BUTTON_UP,
+    LIST_BUTTON_HOME,
+    LIST_BUTTON_REFRESH,
+    LIST_BUTTON_HIDDEN,
+} ListButton;
+
 void listview_set_layout(ListLayout layout);
 ListLayout listview_layout(void);
 
 void listview_emit(Batch *b, App *app);
 void listview_emit_text(Batch *b, App *app, const Font *font);
+ListButton listview_button_hit(const App *app, double mx, double my);
 ptrdiff_t listview_hit(const App *app, double mx, double my);
 void listview_scroll(App *app, double dy_px);
 void listview_move_cursor(App *app, ptrdiff_t delta);
+void listview_page(App *app, ptrdiff_t pages);
 void listview_click(App *app, double mx, double my, bool shift, bool ctrl);
 void listview_activate(App *app, size_t i);
 

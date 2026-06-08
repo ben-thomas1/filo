@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     }
 
     Font font;
-    if (font_build(&font, 16.0f) != 0) {
+    if (font_build(&font, 26.0f) != 0) {
         fprintf(stderr, "filo: cannot build font atlas: %s\n", strerror(errno));
         vk_context_destroy(&vk);
         arena_destroy(&arena);

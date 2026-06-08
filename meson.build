@@ -13,6 +13,7 @@ vk = dependency('vulkan')
 glslc = find_program('glslc')
 
 src_inc = include_directories('src')
+third_party_inc = include_directories('third_party')
 
 sys = host_machine.system()
 platform_src = sys == 'darwin' ? 'src/platform/platform_macos.c' : 'src/platform/platform_linux.c'
@@ -30,13 +31,13 @@ core_sources = files(
 
 filo_core = static_library('filo_core',
   core_sources,
-  c_args: ['--embed-dir=/usr/share/fonts/TTF'],
-  include_directories: src_inc,
+  c_args: ['--embed-dir=' + (meson.current_source_dir() / 'third_party')],
+  include_directories: [src_inc, third_party_inc],
   dependencies: [m],
 )
 
 filo_core_dep = declare_dependency(
-  include_directories: src_inc,
+  include_directories: [src_inc, third_party_inc],
   link_with: filo_core,
   dependencies: [m],
 )

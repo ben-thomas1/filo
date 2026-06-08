@@ -48,6 +48,8 @@ int main(void) {
 
     assert(app_init(&a, &arena, root) == 0);
     assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.typed, root) == 0);
+    assert(a.typed_len == strlen(root));
     assert(a.history_len == 1);
     assert(a.history_pos == 0);
     assert(a.cursor == 0);
@@ -74,10 +76,27 @@ int main(void) {
     assert(a.history_pos == 2);
 
     snprintf(a.typed, sizeof a.typed, "sub");
+    a.typed_len = strlen(a.typed);
     a.typing = true;
     app_go_typed(&a);
     assert(strcmp(a.cwd, sub) == 0);
     assert(!a.typing);
+
+    app_begin_typed(&a, "/no/such/path");
+    app_go_typed(&a);
+    assert(strcmp(a.cwd, sub) == 0);
+    assert(a.status[0] != '\0');
+    app_cancel_typed(&a);
+    assert(!a.typing);
+    assert(strcmp(a.typed, a.cwd) == 0);
+
+    app_begin_typed(&a, "");
+    app_typed_codepoint(&a, 'a');
+    app_typed_codepoint(&a, '/');
+    app_typed_codepoint(&a, 'b');
+    assert(strcmp(a.typed, "a/b") == 0);
+    app_typed_backspace(&a);
+    assert(strcmp(a.typed, "a/") == 0);
 
     app_back(&a);
     app_toggle_hidden(&a);
@@ -86,6 +105,10 @@ int main(void) {
 
     app_set_sort(&a, SORT_SIZE);
     assert(a.sort == SORT_SIZE);
+
+    app_refresh(&a);
+    assert(strcmp(a.cwd, root) == 0);
+    assert(a.status[0] == '\0');
 
     arena_destroy(&arena);
 

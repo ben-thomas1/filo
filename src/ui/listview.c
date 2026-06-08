@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <time.h>
 
 enum {
     COL_ROW_A = 0xff242424u,
@@ -9,9 +10,39 @@ enum {
     COL_DIR_BAR = 0xff49a078u,
     COL_SELECT = 0x663f8cffu,
     COL_CURSOR = 0xff4a4a4au,
+    COL_HEADER = 0xff1b1b1bu,
+    COL_STATUS = 0xff1b1b1bu,
+    COL_INPUT = 0xff333333u,
+    COL_BUTTON = 0xff303030u,
+    COL_BUTTON_ACTIVE = 0xff3d4f45u,
+    COL_BUTTON_DISABLED = 0xff262626u,
     COL_TEXT = 0xffe7e0d0u,
     COL_DIR_TEXT = 0xffa8e6c1u,
     COL_DIM = 0xff9a9a9au,
+    COL_ERROR = 0xffb7a0ffu,
+};
+
+typedef struct {
+    ListButton action;
+    float x;
+    float w;
+    const char *label;
+} ToolbarButton;
+
+static const ToolbarButton BUTTONS[] = {
+    { LIST_BUTTON_BACK, 12.0f, 92.0f, "Back" },
+    { LIST_BUTTON_FORWARD, 112.0f, 86.0f, "Fwd" },
+    { LIST_BUTTON_UP, 206.0f, 64.0f, "Up" },
+    { LIST_BUTTON_HOME, 278.0f, 100.0f, "Home" },
+    { LIST_BUTTON_REFRESH, 386.0f, 128.0f, "Refresh" },
+    { LIST_BUTTON_HIDDEN, 522.0f, 118.0f, "Hidden" },
+};
+
+enum {
+    TOOLBAR_Y = 10,
+    TOOLBAR_H = 42,
+    PATH_Y = 62,
+    PATH_H = 40,
 };
 
 static ListLayout g_layout = {
@@ -112,11 +143,119 @@ static void fmt_size(char out[32], off_t size) {
     }
 }
 
+static const char *type_label(EntryType type) {
+    switch (type) {
+    case ENTRY_DIR:
+        return "dir";
+    case ENTRY_FILE:
+        return "file";
+    case ENTRY_OTHER:
+        return "other";
+    }
+    return "other";
+}
+
+static void fmt_date(char out[32], time_t t) {
+    struct tm tm = {};
+    if (localtime_r(&t, &tm)) {
+        strftime(out, 32, "%Y-%m-%d %H:%M", &tm);
+    } else {
+        snprintf(out, 32, "-");
+    }
+}
+
+static bool button_enabled(const App *app, ListButton action) {
+    if (!app) {
+        return false;
+    }
+
+    switch (action) {
+    case LIST_BUTTON_BACK:
+        return app->history_pos > 0;
+    case LIST_BUTTON_FORWARD:
+        return app->history_pos + 1 < app->history_len;
+    case LIST_BUTTON_NONE:
+        return false;
+    case LIST_BUTTON_UP:
+    case LIST_BUTTON_HOME:
+    case LIST_BUTTON_REFRESH:
+    case LIST_BUTTON_HIDDEN:
+        return true;
+    }
+    return false;
+}
+
+static bool button_active(const App *app, ListButton action) {
+    return app && action == LIST_BUTTON_HIDDEN && app->show_hidden;
+}
+
+ListButton listview_button_hit(const App *app, double mx, double my) {
+    if (!app || my < TOOLBAR_Y || my >= TOOLBAR_Y + TOOLBAR_H) {
+        return LIST_BUTTON_NONE;
+    }
+
+    for (size_t i = 0; i < sizeof BUTTONS / sizeof BUTTONS[0]; i++) {
+        const ToolbarButton *b = &BUTTONS[i];
+        if (mx >= b->x && mx < b->x + b->w && button_enabled(app, b->action)) {
+            return b->action;
+        }
+    }
+    return LIST_BUTTON_NONE;
+}
+
+static void emit_button(Batch *b, const Font *font, const ToolbarButton *button,
+                        const App *app) {
+    bool enabled = button_enabled(app, button->action);
+    bool active = button_active(app, button->action);
+    uint32_t bg = enabled ? (active ? COL_BUTTON_ACTIVE : COL_BUTTON) : COL_BUTTON_DISABLED;
+    uint32_t fg = enabled ? COL_TEXT : COL_DIM;
+    r2d_draw_rect(b, button->x, TOOLBAR_Y, button->w, TOOLBAR_H, bg);
+
+    if (font) {
+        float text_w = text_measure(font, button->label);
+        float x = button->x + (button->w - text_w) * 0.5f;
+        float baseline = TOOLBAR_Y + (TOOLBAR_H - font->px) * 0.5f + font->ascent;
+        text_draw(b, font, x, baseline, button->label, fg);
+    }
+}
+
+static void emit_chrome(Batch *b, App *app, const Font *font) {
+    float header_h = g_layout.top;
+    float status_h = g_layout.row_h;
+    float status_y = g_layout.top + g_layout.viewport_h;
+    r2d_draw_rect(b, 0.0f, 0.0f, g_layout.viewport_w, header_h, COL_HEADER);
+    r2d_draw_rect(b, 0.0f, status_y, g_layout.viewport_w, status_h, COL_STATUS);
+
+    if (!font) {
+        return;
+    }
+
+    for (size_t i = 0; i < sizeof BUTTONS / sizeof BUTTONS[0]; i++) {
+        emit_button(b, font, &BUTTONS[i], app);
+    }
+
+    float header_base = PATH_Y + (PATH_H - font->px) * 0.5f + font->ascent;
+    const char *path = app->typing ? app->typed : app->cwd;
+    if (app->typing) {
+        r2d_draw_rect(b, 8.0f, PATH_Y, g_layout.viewport_w - 16.0f,
+                      PATH_H, COL_INPUT);
+    }
+    text_draw(b, font, 14.0f, header_base, path, COL_TEXT);
+
+    const char *status = app->status[0] ? app->status :
+        "Buttons: Back Fwd Up Home Refresh Hidden   Keys: / path  1/2/3 sort";
+    uint32_t col = app->status[0] ? COL_ERROR : COL_DIM;
+    float status_base = status_y + (status_h - font->px) * 0.5f + font->ascent;
+    text_draw(b, font, 12.0f, status_base, status, col);
+}
+
 void listview_emit_text(Batch *b, App *app, const Font *font) {
     listview_emit(b, app);
     if (!b || !app || !font || g_layout.row_h <= 0.0f) {
         return;
     }
+
+    emit_chrome(b, app, font);
 
     size_t first = (size_t)((float)app->scroll_px / g_layout.row_h);
     size_t visible = (size_t)(g_layout.viewport_h / g_layout.row_h) + 2;
@@ -129,6 +268,11 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
         uint32_t name_col = e->type == ENTRY_DIR ? COL_DIR_TEXT : COL_TEXT;
         text_draw(b, font, g_layout.x_name, baseline, e->name, name_col);
 
+        char date[32];
+        fmt_date(date, e->mtime);
+        text_draw(b, font, g_layout.x_date, baseline, date, COL_DIM);
+        text_draw(b, font, g_layout.x_date + 230.0f, baseline, type_label(e->type), COL_DIM);
+
         if (e->type != ENTRY_DIR) {
             char size[32];
             fmt_size(size, e->size);
@@ -139,7 +283,8 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {
     (void)mx;
-    if (!app || g_layout.row_h <= 0.0f || my < g_layout.top) {
+    if (!app || g_layout.row_h <= 0.0f || my < g_layout.top ||
+        my >= g_layout.top + g_layout.viewport_h) {
         return -1;
     }
 
@@ -176,6 +321,18 @@ void listview_move_cursor(App *app, ptrdiff_t delta) {
     app->cursor = (int)cursor;
     keep_cursor_visible(app);
     app->dirty = true;
+}
+
+void listview_page(App *app, ptrdiff_t pages) {
+    if (!app || app->n_entries == 0 || g_layout.row_h <= 0.0f) {
+        return;
+    }
+
+    ptrdiff_t rows = (ptrdiff_t)(g_layout.viewport_h / g_layout.row_h);
+    if (rows < 1) {
+        rows = 1;
+    }
+    listview_move_cursor(app, pages * rows);
 }
 
 void listview_click(App *app, double mx, double my, bool shift, bool ctrl) {

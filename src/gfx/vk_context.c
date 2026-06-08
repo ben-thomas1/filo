@@ -24,13 +24,13 @@ static void apply_list_layout(VkContext *c) {
         return;
     }
     listview_set_layout((ListLayout){
-        .row_h = 24.0f,
-        .x_name = 12.0f,
-        .x_size = 360.0f,
-        .x_date = 480.0f,
-        .top = 0.0f,
+        .row_h = 40.0f,
+        .x_name = 22.0f,
+        .x_size = 760.0f,
+        .x_date = 930.0f,
+        .top = 112.0f,
         .viewport_w = (float)c->extent.width,
-        .viewport_h = (float)c->extent.height,
+        .viewport_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f,
     });
 }
 
@@ -59,6 +59,18 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
     VkContext *c = glfwGetWindowUserPointer(window);
     apply_list_layout(c);
 
+    if (app.typing) {
+        if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+            app_cancel_typed(&app);
+        } else if ((key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) &&
+                   action == GLFW_PRESS) {
+            app_go_typed(&app);
+        } else if (key == GLFW_KEY_BACKSPACE) {
+            app_typed_backspace(&app);
+        }
+        return;
+    }
+
     if (key == GLFW_KEY_ESCAPE) {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
     } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_LEFT) {
@@ -69,6 +81,18 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         listview_move_cursor(&app, -1);
     } else if (key == GLFW_KEY_DOWN) {
         listview_move_cursor(&app, 1);
+    } else if (key == GLFW_KEY_PAGE_UP) {
+        listview_page(&app, -1);
+    } else if (key == GLFW_KEY_PAGE_DOWN) {
+        listview_page(&app, 1);
+    } else if (key == GLFW_KEY_HOME) {
+        if (mods & GLFW_MOD_CONTROL) {
+            app_home(&app);
+        } else {
+            listview_move_cursor(&app, -((ptrdiff_t)app.n_entries));
+        }
+    } else if (key == GLFW_KEY_END) {
+        listview_move_cursor(&app, (ptrdiff_t)app.n_entries);
     } else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
         if (app.cursor >= 0) {
             listview_activate(&app, (size_t)app.cursor);
@@ -84,6 +108,20 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
     } else if (key == GLFW_KEY_3) {
         app_set_sort(&app, SORT_DATE);
     }
+}
+
+static void char_cb(GLFWwindow *window, unsigned int codepoint) {
+    (void)window;
+    if (!app.typing) {
+        if (codepoint == '/') {
+            app_begin_typed(&app, "/");
+        } else if (codepoint == ':') {
+            app_begin_typed(&app, "");
+        }
+        return;
+    }
+
+    app_typed_codepoint(&app, codepoint);
 }
 
 static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
@@ -104,6 +142,34 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     double mx = 0.0;
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
+
+    ListButton button_hit = listview_button_hit(&app, mx, my);
+    if (button_hit != LIST_BUTTON_NONE) {
+        switch (button_hit) {
+        case LIST_BUTTON_BACK:
+            app_back(&app);
+            break;
+        case LIST_BUTTON_FORWARD:
+            app_forward(&app);
+            break;
+        case LIST_BUTTON_UP:
+            app_go_up(&app);
+            break;
+        case LIST_BUTTON_HOME:
+            app_home(&app);
+            break;
+        case LIST_BUTTON_REFRESH:
+            app_refresh(&app);
+            break;
+        case LIST_BUTTON_HIDDEN:
+            app_toggle_hidden(&app);
+            break;
+        case LIST_BUTTON_NONE:
+            break;
+        }
+        return;
+    }
+
     ptrdiff_t hit = listview_hit(&app, mx, my);
     listview_click(&app, mx, my, (mods & GLFW_MOD_SHIFT) != 0, (mods & GLFW_MOD_CONTROL) != 0);
 
@@ -581,6 +647,7 @@ int vk_context_init(VkContext *c, int w, int h, const char *title) {
     glfwSetWindowUserPointer(c->window, c);
     glfwSetFramebufferSizeCallback(c->window, framebuffer_size_cb);
     glfwSetKeyCallback(c->window, key_cb);
+    glfwSetCharCallback(c->window, char_cb);
     glfwSetScrollCallback(c->window, scroll_cb);
     glfwSetMouseButtonCallback(c->window, mouse_button_cb);
 
