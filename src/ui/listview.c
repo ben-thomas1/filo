@@ -235,8 +235,9 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
     }
 
     float header_base = PATH_Y + (PATH_H - font->px) * 0.5f + font->ascent;
-    const char *path = app->typing ? app->typed : app->cwd;
-    if (app->typing) {
+    bool path_input = app->input_mode == INPUT_PATH;
+    const char *path = path_input ? app->typed : app->cwd;
+    if (path_input) {
         r2d_draw_rect(b, 8.0f, PATH_Y, g_layout.viewport_w - 16.0f,
                       PATH_H, COL_INPUT);
     }

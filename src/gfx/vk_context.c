@@ -4,6 +4,7 @@
 #include "platform/platform.h"
 #include "ui/app.h"
 #include "ui/listview.h"
+#include "ui/overlay.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -58,6 +59,15 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
 
     VkContext *c = glfwGetWindowUserPointer(window);
     apply_list_layout(c);
+
+    if (overlay_active(&app)) {
+        if (key == GLFW_KEY_ESCAPE) {
+            overlay_close(&app);
+        } else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+            overlay_confirm(&app);
+        }
+        return;
+    }
 
     if (app.typing) {
         if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
@@ -132,7 +142,8 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
 }
 
 static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods) {
-    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
+    if (action != GLFW_PRESS ||
+        (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT)) {
         return;
     }
 
@@ -142,6 +153,15 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     double mx = 0.0;
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
+
+    if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        overlay_open_menu(&app, mx, my);
+        return;
+    }
+
+    if (overlay_active(&app) && overlay_consume_click(&app, mx, my)) {
+        return;
+    }
 
     ListButton button_hit = listview_button_hit(&app, mx, my);
     if (button_hit != LIST_BUTTON_NONE) {
@@ -721,6 +741,7 @@ void render_frame(VkContext *c) {
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {
             listview_emit_text(&b, &app, c->font);
+            overlay_emit(&b, &app, c->font);
         } else {
             listview_emit(&b, &app);
         }

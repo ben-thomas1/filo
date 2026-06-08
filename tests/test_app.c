@@ -28,8 +28,10 @@ static bool has_name(const App *a, const char *name) {
 
 int main(void) {
     char tmpl[] = "/tmp/filo-test-app-XXXXXX";
-    char *root = mkdtemp(tmpl);
-    assert(root);
+    assert(mkdtemp(tmpl));
+
+    char root[PATH_MAX];
+    assert(realpath(tmpl, root));
 
     char sub[PATH_MAX];
     snprintf(sub, sizeof sub, "%s/sub", root);
@@ -109,6 +111,52 @@ int main(void) {
     app_refresh(&a);
     assert(strcmp(a.cwd, root) == 0);
     assert(a.status[0] == '\0');
+
+    app_begin_mkdir(&a);
+    assert(a.typing);
+    assert(a.input_mode == INPUT_MKDIR);
+    app_typed_codepoint(&a, 'n');
+    app_typed_codepoint(&a, 'e');
+    app_typed_codepoint(&a, 'w');
+    app_go_typed(&a);
+    assert(!a.typing);
+    assert(a.input_mode == INPUT_NONE);
+    assert(has_name(&a, "new"));
+
+    app_begin_mkdir(&a);
+    app_typed_codepoint(&a, 'a');
+    app_typed_codepoint(&a, '/');
+    app_go_typed(&a);
+    assert(a.typing);
+    assert(a.status[0] != '\0');
+    app_cancel_typed(&a);
+    assert(!a.typing);
+
+    for (size_t i = 0; i < a.n_entries; i++) {
+        if (strcmp(a.entries[i].name, "new") == 0) {
+            a.cursor = (int)i;
+        }
+    }
+    app_begin_rename(&a);
+    assert(a.input_mode == INPUT_RENAME);
+    assert(strcmp(a.typed, "new") == 0);
+    while (a.typed_len > 0) {
+        app_typed_backspace(&a);
+    }
+    app_typed_codepoint(&a, 'r');
+    app_typed_codepoint(&a, 'n');
+    app_typed_codepoint(&a, 'd');
+    app_go_typed(&a);
+    assert(has_name(&a, "rnd"));
+    assert(!has_name(&a, "new"));
+
+    for (size_t i = 0; i < a.n_entries; i++) {
+        if (strcmp(a.entries[i].name, "rnd") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_delete_targets(&a);
+    assert(!has_name(&a, "rnd"));
 
     arena_destroy(&arena);
 

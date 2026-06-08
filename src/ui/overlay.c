@@ -1,0 +1,309 @@
+#include "ui/overlay.h"
+
+#include "ui/listview.h"
+
+#include <stdio.h>
+#include <string.h>
+
+enum {
+    MENU_W = 220,
+    MENU_ROW_H = 36,
+    DLG_W = 480,
+    DLG_H = 150,
+    DLG_BTN_W = 130,
+    DLG_BTN_H = 42,
+    DLG_PAD = 20,
+    NAME_W = 520,
+    NAME_H = 96,
+};
+
+enum {
+    COL_SHADE = 0x99000000u,
+    COL_MENU_BG = 0xff2e2e2eu,
+    COL_MENU_BORDER = 0xff121212u,
+    COL_PANEL_BG = 0xff262626u,
+    COL_PANEL_BORDER = 0xff121212u,
+    COL_BTN = 0xff3a3a3au,
+    COL_BTN_DANGER = 0xff7a2f2fu,
+    COL_INPUT = 0xff333333u,
+    COL_CARET = 0xffe7e0d0u,
+    COL_TEXT = 0xffe7e0d0u,
+    COL_DIM = 0xff9a9a9au,
+};
+
+typedef enum {
+    MI_RENAME,
+    MI_DELETE,
+    MI_NEW_FOLDER,
+} MenuAction;
+
+typedef struct {
+    MenuAction action;
+    const char *label;
+} MenuRow;
+
+typedef struct {
+    float x, y, w, h;
+} Rect;
+
+static bool in_rect(Rect r, double x, double y) {
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static size_t menu_rows(const App *app, MenuRow rows[3]) {
+    size_t n = 0;
+    if (app->menu.has_target) {
+        rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
+        rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
+    }
+    rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
+    return n;
+}
+
+static Rect menu_rect(const App *app, size_t n_rows) {
+    ListLayout lay = listview_layout();
+    float h = (float)n_rows * MENU_ROW_H;
+    float x = app->menu.x;
+    float y = app->menu.y;
+    if (x + MENU_W > lay.viewport_w) {
+        x = lay.viewport_w - MENU_W;
+    }
+    if (y + h > lay.viewport_h) {
+        y = lay.viewport_h - h;
+    }
+    if (x < 0.0f) {
+        x = 0.0f;
+    }
+    if (y < 0.0f) {
+        y = 0.0f;
+    }
+    return (Rect){ x, y, MENU_W, h };
+}
+
+static Rect dialog_rect(void) {
+    ListLayout lay = listview_layout();
+    return (Rect){ (lay.viewport_w - DLG_W) * 0.5f, (lay.viewport_h - DLG_H) * 0.5f,
+                   DLG_W, DLG_H };
+}
+
+static Rect name_rect(void) {
+    ListLayout lay = listview_layout();
+    return (Rect){ (lay.viewport_w - NAME_W) * 0.5f, (lay.viewport_h - NAME_H) * 0.5f,
+                   NAME_W, NAME_H };
+}
+
+static void dialog_buttons(Rect dlg, Rect *delete_btn, Rect *cancel_btn) {
+    float by = dlg.y + dlg.h - DLG_PAD - DLG_BTN_H;
+    *cancel_btn = (Rect){ dlg.x + dlg.w - DLG_PAD - DLG_BTN_W, by, DLG_BTN_W, DLG_BTN_H };
+    *delete_btn = (Rect){ cancel_btn->x - DLG_PAD - DLG_BTN_W, by, DLG_BTN_W, DLG_BTN_H };
+}
+
+static void build_confirm_message(const App *app, char out[PATH_MAX]) {
+    size_t sel = 0;
+    bool has_dir = false;
+    for (size_t i = 0; i < app->n_entries; i++) {
+        if (app->entries[i].selected) {
+            sel++;
+            has_dir |= app->entries[i].type == ENTRY_DIR;
+        }
+    }
+
+    if (sel > 0) {
+        snprintf(out, PATH_MAX, "Delete %zu item%s?%s", sel, sel == 1 ? "" : "s",
+                 has_dir ? " Folders include all contents." : "");
+    } else if (app->menu.target >= 0 && (size_t)app->menu.target < app->n_entries) {
+        const Entry *e = &app->entries[app->menu.target];
+        snprintf(out, PATH_MAX, "Delete '%s'?%s", e->name,
+                 e->type == ENTRY_DIR ? " Folder includes all contents." : "");
+    } else {
+        snprintf(out, PATH_MAX, "Delete?");
+    }
+}
+
+bool overlay_active(const App *app) {
+    return app && (app->menu.open || app->confirm.open);
+}
+
+void overlay_open_menu(App *app, double mx, double my) {
+    if (!app) {
+        return;
+    }
+
+    ptrdiff_t hit = listview_hit(app, mx, my);
+    app->menu.open = true;
+    app->menu.x = (float)mx;
+    app->menu.y = (float)my;
+    app->menu.target = hit;
+    app->menu.has_target = hit >= 0;
+    app->confirm.open = false;
+    if (hit >= 0) {
+        app->cursor = (int)hit;
+    }
+    app->dirty = true;
+}
+
+void overlay_close(App *app) {
+    if (!app) {
+        return;
+    }
+
+    app->menu.open = false;
+    app->confirm.open = false;
+    app->dirty = true;
+}
+
+void overlay_confirm(App *app) {
+    if (!app || !app->confirm.open) {
+        return;
+    }
+
+    app->confirm.open = false;
+    app_delete_targets(app);
+}
+
+static bool consume_dialog_click(App *app, double mx, double my) {
+    Rect dlg = dialog_rect();
+    Rect del;
+    Rect cancel;
+    dialog_buttons(dlg, &del, &cancel);
+
+    if (in_rect(del, mx, my)) {
+        overlay_confirm(app);
+    } else if (in_rect(cancel, mx, my)) {
+        overlay_close(app);
+    }
+    return true;
+}
+
+static bool consume_menu_click(App *app, double mx, double my) {
+    MenuRow rows[3];
+    size_t n = menu_rows(app, rows);
+    Rect box = menu_rect(app, n);
+
+    if (!in_rect(box, mx, my)) {
+        overlay_close(app);
+        return true;
+    }
+
+    size_t idx = (size_t)((my - box.y) / MENU_ROW_H);
+    if (idx >= n) {
+        overlay_close(app);
+        return true;
+    }
+
+    switch (rows[idx].action) {
+    case MI_RENAME:
+        overlay_close(app);
+        app_begin_rename(app);
+        break;
+    case MI_DELETE:
+        app->menu.open = false;
+        build_confirm_message(app, app->confirm.message);
+        app->confirm.open = true;
+        app->dirty = true;
+        break;
+    case MI_NEW_FOLDER:
+        overlay_close(app);
+        app_begin_mkdir(app);
+        break;
+    }
+    return true;
+}
+
+bool overlay_consume_click(App *app, double mx, double my) {
+    if (!app) {
+        return false;
+    }
+    if (app->confirm.open) {
+        return consume_dialog_click(app, mx, my);
+    }
+    if (app->menu.open) {
+        return consume_menu_click(app, mx, my);
+    }
+    return false;
+}
+
+static void emit_panel(Batch *b, Rect r, uint32_t bg, uint32_t border) {
+    r2d_draw_rect(b, r.x - 2.0f, r.y - 2.0f, r.w + 4.0f, r.h + 4.0f, border);
+    r2d_draw_rect(b, r.x, r.y, r.w, r.h, bg);
+}
+
+static void emit_label(Batch *b, const Font *font, Rect r, const char *s,
+                       uint32_t col, float pad) {
+    float baseline = r.y + (r.h - font->px) * 0.5f + font->ascent;
+    text_draw(b, font, r.x + pad, baseline, s, col);
+}
+
+static void emit_button(Batch *b, const Font *font, Rect r, const char *label,
+                        uint32_t bg) {
+    r2d_draw_rect(b, r.x, r.y, r.w, r.h, bg);
+    float tw = text_measure(font, label);
+    float baseline = r.y + (r.h - font->px) * 0.5f + font->ascent;
+    text_draw(b, font, r.x + (r.w - tw) * 0.5f, baseline, label, COL_TEXT);
+}
+
+static void emit_menu(Batch *b, App *app, const Font *font) {
+    MenuRow rows[3];
+    size_t n = menu_rows(app, rows);
+    Rect box = menu_rect(app, n);
+    emit_panel(b, box, COL_MENU_BG, COL_MENU_BORDER);
+
+    for (size_t i = 0; i < n; i++) {
+        Rect row = { box.x, box.y + (float)i * MENU_ROW_H, box.w, MENU_ROW_H };
+        emit_label(b, font, row, rows[i].label, COL_TEXT, 14.0f);
+    }
+}
+
+static void emit_confirm(Batch *b, App *app, const Font *font) {
+    ListLayout lay = listview_layout();
+    r2d_draw_rect(b, 0.0f, 0.0f, lay.viewport_w, lay.viewport_h, COL_SHADE);
+
+    Rect dlg = dialog_rect();
+    emit_panel(b, dlg, COL_PANEL_BG, COL_PANEL_BORDER);
+
+    Rect msg = { dlg.x, dlg.y + DLG_PAD, dlg.w, (float)font->px + 8.0f };
+    emit_label(b, font, msg, app->confirm.message, COL_TEXT, DLG_PAD);
+
+    Rect del;
+    Rect cancel;
+    dialog_buttons(dlg, &del, &cancel);
+    emit_button(b, font, del, "Delete", COL_BTN_DANGER);
+    emit_button(b, font, cancel, "Cancel", COL_BTN);
+}
+
+static void emit_name_box(Batch *b, App *app, const Font *font) {
+    ListLayout lay = listview_layout();
+    r2d_draw_rect(b, 0.0f, 0.0f, lay.viewport_w, lay.viewport_h, COL_SHADE);
+
+    Rect box = name_rect();
+    emit_panel(b, box, COL_PANEL_BG, COL_PANEL_BORDER);
+
+    const char *title = app->input_mode == INPUT_RENAME ? "Rename to:" : "New folder name:";
+    Rect title_r = { box.x, box.y + 12.0f, box.w, (float)font->px + 4.0f };
+    emit_label(b, font, title_r, title, COL_DIM, DLG_PAD);
+
+    Rect field = { box.x + DLG_PAD, box.y + box.h - DLG_PAD - DLG_BTN_H,
+                   box.w - 2.0f * DLG_PAD, DLG_BTN_H };
+    r2d_draw_rect(b, field.x, field.y, field.w, field.h, COL_INPUT);
+    float baseline = field.y + (field.h - font->px) * 0.5f + font->ascent;
+    float tw = text_measure(font, app->typed);
+    text_draw(b, font, field.x + 8.0f, baseline, app->typed, COL_TEXT);
+    r2d_draw_rect(b, field.x + 8.0f + tw + 1.0f, field.y + 6.0f, 2.0f,
+                  field.h - 12.0f, COL_CARET);
+}
+
+void overlay_emit(Batch *b, App *app, const Font *font) {
+    if (!b || !app || !font) {
+        return;
+    }
+
+    if (app->input_mode == INPUT_RENAME || app->input_mode == INPUT_MKDIR) {
+        emit_name_box(b, app, font);
+    }
+    if (app->menu.open) {
+        emit_menu(b, app, font);
+    }
+    if (app->confirm.open) {
+        emit_confirm(b, app, font);
+    }
+}

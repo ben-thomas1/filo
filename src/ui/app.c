@@ -1,5 +1,6 @@
 #include "ui/app.h"
 
+#include "fs/ops.h"
 #include "fs/path.h"
 #include "platform/platform.h"
 
@@ -99,8 +100,46 @@ void app_go_up(App *a) {
     }
 }
 
+static bool valid_name(const char *name) {
+    return name[0] != '\0' && !strchr(name, '/') &&
+           strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+}
+
+static void app_commit_name(App *a) {
+    if (!valid_name(a->typed)) {
+        app_set_status(a, "Invalid name: %s", a->typed);
+        return;
+    }
+
+    char target[PATH_MAX];
+    path_join(target, a->cwd, a->typed);
+
+    int rc;
+    if (a->input_mode == INPUT_RENAME) {
+        char from[PATH_MAX];
+        path_join(from, a->cwd, a->rename_from);
+        rc = fs_rename(from, target);
+    } else {
+        rc = fs_mkdir(target);
+    }
+
+    if (rc != 0) {
+        app_set_status(a, "%s: %s", a->typed, strerror(errno));
+        return;
+    }
+
+    a->typing = false;
+    a->input_mode = INPUT_NONE;
+    app_refresh(a);
+}
+
 void app_go_typed(App *a) {
     if (!a) {
+        return;
+    }
+
+    if (a->input_mode == INPUT_RENAME || a->input_mode == INPUT_MKDIR) {
+        app_commit_name(a);
         return;
     }
 
@@ -117,6 +156,7 @@ void app_go_typed(App *a) {
     if (app_set_cwd(a, target) == 0) {
         history_push_current(a);
         a->typing = false;
+        a->input_mode = INPUT_NONE;
     } else {
         a->dirty = true;
     }
@@ -192,6 +232,7 @@ void app_begin_typed(App *a, const char *prefix) {
     }
 
     a->typing = true;
+    a->input_mode = INPUT_PATH;
     if (prefix) {
         copy_path(a->typed, prefix);
     } else {
@@ -201,12 +242,79 @@ void app_begin_typed(App *a, const char *prefix) {
     a->dirty = true;
 }
 
+void app_begin_rename(App *a) {
+    if (!a || a->cursor < 0 || (size_t)a->cursor >= a->n_entries) {
+        return;
+    }
+
+    const char *name = a->entries[a->cursor].name;
+    copy_path(a->rename_from, name);
+    copy_path(a->typed, name);
+    a->typed_len = strlen(a->typed);
+    a->typing = true;
+    a->input_mode = INPUT_RENAME;
+    a->status[0] = '\0';
+    a->dirty = true;
+}
+
+void app_begin_mkdir(App *a) {
+    if (!a) {
+        return;
+    }
+
+    a->typed[0] = '\0';
+    a->typed_len = 0;
+    a->typing = true;
+    a->input_mode = INPUT_MKDIR;
+    a->status[0] = '\0';
+    a->dirty = true;
+}
+
+void app_delete_targets(App *a) {
+    if (!a) {
+        return;
+    }
+
+    size_t selected = 0;
+    for (size_t i = 0; i < a->n_entries; i++) {
+        selected += a->entries[i].selected ? 1u : 0u;
+    }
+
+    char err[PATH_MAX] = { 0 };
+    if (selected > 0) {
+        for (size_t i = 0; i < a->n_entries; i++) {
+            if (!a->entries[i].selected) {
+                continue;
+            }
+            char p[PATH_MAX];
+            path_join(p, a->cwd, a->entries[i].name);
+            if (fs_remove_recursive(p) != 0) {
+                snprintf(err, sizeof err, "%s: %s", a->entries[i].name, strerror(errno));
+                break;
+            }
+        }
+    } else if (a->menu.target >= 0 && (size_t)a->menu.target < a->n_entries) {
+        const char *name = a->entries[a->menu.target].name;
+        char p[PATH_MAX];
+        path_join(p, a->cwd, name);
+        if (fs_remove_recursive(p) != 0) {
+            snprintf(err, sizeof err, "%s: %s", name, strerror(errno));
+        }
+    }
+
+    app_refresh(a);
+    if (err[0]) {
+        app_set_status(a, "%s", err);
+    }
+}
+
 void app_cancel_typed(App *a) {
     if (!a) {
         return;
     }
 
     a->typing = false;
+    a->input_mode = INPUT_NONE;
     copy_path(a->typed, a->cwd);
     a->typed_len = strlen(a->typed);
     a->dirty = true;

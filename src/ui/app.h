@@ -8,11 +8,34 @@
 #include <limits.h>
 #include <stddef.h>
 
+typedef enum {
+    INPUT_NONE,
+    INPUT_PATH,
+    INPUT_RENAME,
+    INPUT_MKDIR,
+} InputMode;
+
+typedef struct {
+    bool open;
+    float x, y;
+    ptrdiff_t target;
+    bool has_target;
+} ContextMenu;
+
+typedef struct {
+    bool open;
+    char message[PATH_MAX];
+} ConfirmDialog;
+
 typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
     size_t typed_len;
     bool typing;
+    InputMode input_mode;
+    char rename_from[PATH_MAX];
+    ContextMenu menu;
+    ConfirmDialog confirm;
     char status[PATH_MAX];
 
     char history[MAX_HISTORY][PATH_MAX];
@@ -43,6 +66,9 @@ void app_toggle_hidden(App *a);
 void app_refresh(App *a);
 void app_home(App *a);
 void app_begin_typed(App *a, const char *prefix);
+void app_begin_rename(App *a);
+void app_begin_mkdir(App *a);
+void app_delete_targets(App *a);
 void app_cancel_typed(App *a);
 void app_typed_backspace(App *a);
 void app_typed_codepoint(App *a, unsigned int codepoint);

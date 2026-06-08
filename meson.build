@@ -6,6 +6,10 @@ add_project_arguments(
   language: 'c',
 )
 
+if host_machine.system() == 'darwin'
+  add_project_arguments('-D_DARWIN_C_SOURCE', language: 'c')
+endif
+
 cc = meson.get_compiler('c')
 m = cc.find_library('m', required: false)
 glfw = dependency('glfw3')
@@ -21,11 +25,13 @@ platform_src = sys == 'darwin' ? 'src/platform/platform_macos.c' : 'src/platform
 core_sources = files(
   'src/memory.c',
   'src/fs/dir.c',
+  'src/fs/ops.c',
   'src/fs/path.c',
   'src/gfx/renderer2d.c',
   'src/gfx/text.c',
   'src/ui/app.c',
   'src/ui/listview.c',
+  'src/ui/overlay.c',
   platform_src,
 )
 
@@ -69,6 +75,11 @@ test_dir = executable('test_dir',
   dependencies: filo_core_dep,
 )
 
+test_ops = executable('test_ops',
+  'tests/test_ops.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -91,6 +102,7 @@ test_text = executable('test_text',
 
 test('path', test_path)
 test('dir', test_dir)
+test('ops', test_ops)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)

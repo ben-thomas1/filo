@@ -36,8 +36,10 @@ static size_t selected_count(const App *a) {
 
 int main(void) {
     char tmpl[] = "/tmp/filo-test-listview-XXXXXX";
-    char *root = mkdtemp(tmpl);
-    assert(root);
+    assert(mkdtemp(tmpl));
+
+    char root[PATH_MAX];
+    assert(realpath(tmpl, root));
 
     char sub[PATH_MAX];
     snprintf(sub, sizeof sub, "%s/sub", root);
@@ -69,12 +71,12 @@ int main(void) {
         .viewport_h = 30.0f,
     });
 
-    assert(listview_button_hit(&a, 10.0, 8.0) == LIST_BUTTON_NONE);
-    assert(listview_button_hit(&a, 120.0, 8.0) == LIST_BUTTON_UP);
-    assert(listview_button_hit(&a, 170.0, 8.0) == LIST_BUTTON_HOME);
-    assert(listview_button_hit(&a, 230.0, 8.0) == LIST_BUTTON_REFRESH);
-    assert(listview_button_hit(&a, 310.0, 8.0) == LIST_BUTTON_HIDDEN);
-    assert(listview_button_hit(&a, 310.0, 40.0) == LIST_BUTTON_NONE);
+    assert(listview_button_hit(&a, 50.0, 30.0) == LIST_BUTTON_NONE);
+    assert(listview_button_hit(&a, 240.0, 30.0) == LIST_BUTTON_UP);
+    assert(listview_button_hit(&a, 300.0, 30.0) == LIST_BUTTON_HOME);
+    assert(listview_button_hit(&a, 400.0, 30.0) == LIST_BUTTON_REFRESH);
+    assert(listview_button_hit(&a, 560.0, 30.0) == LIST_BUTTON_HIDDEN);
+    assert(listview_button_hit(&a, 560.0, 60.0) == LIST_BUTTON_NONE);
 
     assert(listview_hit(&a, 1.0, 4.0) == -1);
     assert(listview_hit(&a, 1.0, 5.0) == 0);
