@@ -6,6 +6,8 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
+typedef struct VkPipeline2D VkPipeline2D;
+
 typedef struct {
     GLFWwindow *window;
     VkInstance instance;
@@ -31,9 +33,11 @@ typedef struct {
     VkFence in_flight[MAX_FRAMES_IN_FLIGHT];
     uint32_t frame;
     bool framebuffer_resized;
+    VkPipeline2D *pipeline;
 } VkContext;
 
 [[nodiscard]] int vk_context_init(VkContext *c, int w, int h, const char *title);
+void vk_context_set_pipeline(VkContext *c, VkPipeline2D *pipeline);
 void vk_context_destroy(VkContext *c);
 void recreate_swapchain(VkContext *c);
 void render_frame(VkContext *c);

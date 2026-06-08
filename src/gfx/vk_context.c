@@ -1,7 +1,9 @@
 #include "gfx/vk_context.h"
 
+#include "gfx/vk_pipeline.h"
 #include "platform/platform.h"
 #include "ui/app.h"
+#include "ui/listview.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -232,6 +234,21 @@ static int create_swapchain(VkContext *c) {
 }
 
 static int create_instance(VkContext *c) {
+    uint32_t loader_version = VK_API_VERSION_1_0;
+    PFN_vkEnumerateInstanceVersion enumerate_instance_version =
+        (PFN_vkEnumerateInstanceVersion)vkGetInstanceProcAddr(NULL, "vkEnumerateInstanceVersion");
+    if (enumerate_instance_version) {
+        (void)enumerate_instance_version(&loader_version);
+    }
+    if (loader_version < VK_API_VERSION_1_4) {
+        fprintf(stderr, "filo: Vulkan 1.4 loader required, found %u.%u.%u\n",
+                VK_API_VERSION_MAJOR(loader_version),
+                VK_API_VERSION_MINOR(loader_version),
+                VK_API_VERSION_PATCH(loader_version));
+        errno = ENOSYS;
+        return -1;
+    }
+
     uint32_t glfw_n = 0;
     const char **glfw_exts = glfwGetRequiredInstanceExtensions(&glfw_n);
     if (!glfw_exts) {
@@ -256,7 +273,7 @@ static int create_instance(VkContext *c) {
         .applicationVersion = VK_MAKE_VERSION(0, 1, 0),
         .pEngineName = "filo",
         .engineVersion = VK_MAKE_VERSION(0, 1, 0),
-        .apiVersion = VK_API_VERSION_1_0,
+        .apiVersion = VK_API_VERSION_1_4,
     };
     VkInstanceCreateInfo ci = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -294,6 +311,11 @@ static int pick_device(VkContext *c) {
     vkEnumeratePhysicalDevices(c->instance, &n, devices);
 
     for (uint32_t i = 0; i < n; i++) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(devices[i], &props);
+        if (props.apiVersion < VK_API_VERSION_1_4) {
+            continue;
+        }
         if (!device_supports_swapchain(devices[i])) {
             continue;
         }
@@ -393,7 +415,7 @@ static int create_commands_and_sync(VkContext *c) {
     return 0;
 }
 
-static int record_clear_commands(VkContext *c, uint32_t frame, uint32_t img) {
+static int record_commands(VkContext *c, uint32_t frame, uint32_t img, uint32_t vertex_count) {
     VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     if (!vk_ok(vkBeginCommandBuffer(c->cmd[frame], &bi), "vkBeginCommandBuffer")) {
         return -1;
@@ -409,6 +431,34 @@ static int record_clear_commands(VkContext *c, uint32_t frame, uint32_t img) {
         .pClearValues = &clear,
     };
     vkCmdBeginRenderPass(c->cmd[frame], &ri, VK_SUBPASS_CONTENTS_INLINE);
+
+    if (c->pipeline && vertex_count > 0) {
+        VkViewport viewport = {
+            .x = 0.0f,
+            .y = 0.0f,
+            .width = (float)c->extent.width,
+            .height = (float)c->extent.height,
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f,
+        };
+        VkRect2D scissor = {
+            .offset = { 0, 0 },
+            .extent = c->extent,
+        };
+        PushConstants pc;
+        ortho_pixels_to_ndc(pc.mvp, (float)c->extent.width, (float)c->extent.height);
+
+        vkCmdSetViewport(c->cmd[frame], 0, 1, &viewport);
+        vkCmdSetScissor(c->cmd[frame], 0, 1, &scissor);
+        vkCmdBindPipeline(c->cmd[frame], VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          c->pipeline->pipeline);
+        vkCmdPushConstants(c->cmd[frame], c->pipeline->pipeline_layout,
+                           VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
+        VkDeviceSize off = 0;
+        vkCmdBindVertexBuffers(c->cmd[frame], 0, 1, &c->pipeline->vbuf[frame], &off);
+        vkCmdDraw(c->cmd[frame], vertex_count, 1, 0, 0);
+    }
+
     vkCmdEndRenderPass(c->cmd[frame]);
 
     return vk_ok(vkEndCommandBuffer(c->cmd[frame]), "vkEndCommandBuffer") ? 0 : -1;
@@ -449,6 +499,12 @@ int vk_context_init(VkContext *c, int w, int h, const char *title) {
     return 0;
 }
 
+void vk_context_set_pipeline(VkContext *c, VkPipeline2D *pipeline) {
+    if (c) {
+        c->pipeline = pipeline;
+    }
+}
+
 void recreate_swapchain(VkContext *c) {
     int w = 0;
     int h = 0;
@@ -461,6 +517,10 @@ void recreate_swapchain(VkContext *c) {
     vkDeviceWaitIdle(c->device);
     destroy_swapchain_objects(c);
     (void)create_swapchain(c);
+    if (c->pipeline) {
+        vk_pipeline_destroy(c->pipeline, c);
+        (void)vk_pipeline_init(c->pipeline, c);
+    }
     c->framebuffer_resized = false;
     app.dirty = true;
 }
@@ -481,9 +541,25 @@ void render_frame(VkContext *c) {
         return;
     }
 
+    uint32_t vertex_count = 0;
+    if (c->pipeline) {
+        listview_set_layout((ListLayout){
+            .row_h = 24.0f,
+            .x_name = 12.0f,
+            .x_size = 360.0f,
+            .x_date = 480.0f,
+            .top = 0.0f,
+            .viewport_w = (float)c->extent.width,
+            .viewport_h = (float)c->extent.height,
+        });
+        Batch b = vk_pipeline_begin_batch(c->pipeline, f);
+        listview_emit(&b, &app);
+        vertex_count = r2d_end(&b);
+    }
+
     vkResetFences(c->device, 1, &c->in_flight[f]);
     vkResetCommandBuffer(c->cmd[f], 0);
-    if (record_clear_commands(c, f, img) != 0) {
+    if (record_commands(c, f, img, vertex_count) != 0) {
         return;
     }
 

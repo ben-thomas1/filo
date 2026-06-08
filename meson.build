@@ -10,6 +10,7 @@ cc = meson.get_compiler('c')
 m = cc.find_library('m', required: false)
 glfw = dependency('glfw3')
 vk = dependency('vulkan')
+glslc = find_program('glslc')
 
 src_inc = include_directories('src')
 
@@ -38,9 +39,20 @@ filo_core_dep = declare_dependency(
   dependencies: [m],
 )
 
+spvs = []
+foreach shader : ['quad.vert', 'quad.frag']
+  spvs += custom_target(shader + '.spv',
+    input: 'shaders' / shader,
+    output: shader + '.spv',
+    command: [glslc, '--target-env=vulkan1.4', '@INPUT@', '-o', '@OUTPUT@'])
+endforeach
+
 executable('filo',
   'src/main.c',
   'src/gfx/vk_context.c',
+  'src/gfx/vk_pipeline.c',
+  spvs,
+  c_args: ['--embed-dir=' + meson.current_build_dir()],
   dependencies: [filo_core_dep, glfw, vk],
 )
 

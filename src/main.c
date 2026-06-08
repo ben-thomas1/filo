@@ -1,5 +1,6 @@
 #include "config.h"
 #include "gfx/vk_context.h"
+#include "gfx/vk_pipeline.h"
 #include "memory.h"
 #include "ui/app.h"
 
@@ -24,6 +25,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    VkPipeline2D pipeline;
+    if (vk_pipeline_init(&pipeline, &vk) != 0) {
+        fprintf(stderr, "filo: cannot initialize Vulkan pipeline: %s\n", strerror(errno));
+        vk_context_destroy(&vk);
+        arena_destroy(&arena);
+        return 1;
+    }
+    vk_context_set_pipeline(&vk, &pipeline);
+
     app.dirty = true;
     while (!glfwWindowShouldClose(vk.window)) {
         if (app.dirty) {
@@ -33,6 +43,7 @@ int main(int argc, char **argv) {
         glfwWaitEvents();
     }
 
+    vk_pipeline_destroy(&pipeline, &vk);
     vk_context_destroy(&vk);
     arena_destroy(&arena);
     return 0;
