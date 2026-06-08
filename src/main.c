@@ -1,4 +1,5 @@
 #include "config.h"
+#include "gfx/text.h"
 #include "gfx/vk_context.h"
 #include "gfx/vk_pipeline.h"
 #include "memory.h"
@@ -25,6 +26,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    Font font;
+    if (font_build(&font, 16.0f) != 0) {
+        fprintf(stderr, "filo: cannot build font atlas: %s\n", strerror(errno));
+        vk_context_destroy(&vk);
+        arena_destroy(&arena);
+        return 1;
+    }
+
     VkPipeline2D pipeline;
     if (vk_pipeline_init(&pipeline, &vk) != 0) {
         fprintf(stderr, "filo: cannot initialize Vulkan pipeline: %s\n", strerror(errno));
@@ -32,7 +41,15 @@ int main(int argc, char **argv) {
         arena_destroy(&arena);
         return 1;
     }
+    if (vk_pipeline_upload_font(&pipeline, &vk, &font) != 0) {
+        fprintf(stderr, "filo: cannot upload font atlas: %s\n", strerror(errno));
+        vk_pipeline_destroy(&pipeline, &vk);
+        vk_context_destroy(&vk);
+        arena_destroy(&arena);
+        return 1;
+    }
     vk_context_set_pipeline(&vk, &pipeline);
+    vk_context_set_font(&vk, &font);
 
     app.dirty = true;
     while (!glfwWindowShouldClose(vk.window)) {

@@ -6,6 +6,7 @@
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
+typedef struct Font Font;
 typedef struct VkPipeline2D VkPipeline2D;
 
 typedef struct {
@@ -34,10 +35,12 @@ typedef struct {
     uint32_t frame;
     bool framebuffer_resized;
     VkPipeline2D *pipeline;
+    const Font *font;
 } VkContext;
 
 [[nodiscard]] int vk_context_init(VkContext *c, int w, int h, const char *title);
 void vk_context_set_pipeline(VkContext *c, VkPipeline2D *pipeline);
+void vk_context_set_font(VkContext *c, const Font *font);
 void vk_context_destroy(VkContext *c);
 void recreate_swapchain(VkContext *c);
 void render_frame(VkContext *c);

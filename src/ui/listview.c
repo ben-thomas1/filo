@@ -1,5 +1,6 @@
 #include "ui/listview.h"
 
+#include <stdio.h>
 #include <stdint.h>
 
 enum {
@@ -8,6 +9,9 @@ enum {
     COL_DIR_BAR = 0xff49a078u,
     COL_SELECT = 0x663f8cffu,
     COL_CURSOR = 0xff4a4a4au,
+    COL_TEXT = 0xffe7e0d0u,
+    COL_DIR_TEXT = 0xffa8e6c1u,
+    COL_DIM = 0xff9a9a9au,
 };
 
 static ListLayout g_layout = {
@@ -92,6 +96,43 @@ void listview_emit(Batch *b, App *app) {
             r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_SELECT);
         } else if (app->cursor >= 0 && (size_t)app->cursor == i) {
             r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_CURSOR);
+        }
+    }
+}
+
+static void fmt_size(char out[32], off_t size) {
+    if (size < 1024) {
+        snprintf(out, 32, "%lld B", (long long)size);
+    } else if (size < 1024 * 1024) {
+        snprintf(out, 32, "%.1f K", (double)size / 1024.0);
+    } else if (size < 1024 * 1024 * 1024) {
+        snprintf(out, 32, "%.1f M", (double)size / (1024.0 * 1024.0));
+    } else {
+        snprintf(out, 32, "%.1f G", (double)size / (1024.0 * 1024.0 * 1024.0));
+    }
+}
+
+void listview_emit_text(Batch *b, App *app, const Font *font) {
+    listview_emit(b, app);
+    if (!b || !app || !font || g_layout.row_h <= 0.0f) {
+        return;
+    }
+
+    size_t first = (size_t)((float)app->scroll_px / g_layout.row_h);
+    size_t visible = (size_t)(g_layout.viewport_h / g_layout.row_h) + 2;
+    size_t last = min_size(first + visible, app->n_entries);
+
+    for (size_t i = first; i < last; i++) {
+        Entry *e = &app->entries[i];
+        float y = g_layout.top + (float)i * g_layout.row_h - (float)app->scroll_px;
+        float baseline = y + (g_layout.row_h - font->px) * 0.5f + font->ascent;
+        uint32_t name_col = e->type == ENTRY_DIR ? COL_DIR_TEXT : COL_TEXT;
+        text_draw(b, font, g_layout.x_name, baseline, e->name, name_col);
+
+        if (e->type != ENTRY_DIR) {
+            char size[32];
+            fmt_size(size, e->size);
+            text_draw(b, font, g_layout.x_size, baseline, size, COL_DIM);
         }
     }
 }

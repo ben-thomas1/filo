@@ -22,6 +22,7 @@ core_sources = files(
   'src/fs/dir.c',
   'src/fs/path.c',
   'src/gfx/renderer2d.c',
+  'src/gfx/text.c',
   'src/ui/app.c',
   'src/ui/listview.c',
   platform_src,
@@ -29,6 +30,7 @@ core_sources = files(
 
 filo_core = static_library('filo_core',
   core_sources,
+  c_args: ['--embed-dir=/usr/share/fonts/TTF'],
   include_directories: src_inc,
   dependencies: [m],
 )
@@ -81,8 +83,14 @@ test_listview = executable('test_listview',
   dependencies: filo_core_dep,
 )
 
+test_text = executable('test_text',
+  'tests/test_text.c',
+  dependencies: filo_core_dep,
+)
+
 test('path', test_path)
 test('dir', test_dir)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)
+test('text', test_text)

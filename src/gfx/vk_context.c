@@ -545,6 +545,9 @@ static int record_commands(VkContext *c, uint32_t frame, uint32_t img, uint32_t 
         vkCmdSetScissor(c->cmd[frame], 0, 1, &scissor);
         vkCmdBindPipeline(c->cmd[frame], VK_PIPELINE_BIND_POINT_GRAPHICS,
                           c->pipeline->pipeline);
+        vkCmdBindDescriptorSets(c->cmd[frame], VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                c->pipeline->pipeline_layout, 0, 1,
+                                &c->pipeline->atlas_set, 0, NULL);
         vkCmdPushConstants(c->cmd[frame], c->pipeline->pipeline_layout,
                            VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
         VkDeviceSize off = 0;
@@ -600,6 +603,12 @@ void vk_context_set_pipeline(VkContext *c, VkPipeline2D *pipeline) {
     }
 }
 
+void vk_context_set_font(VkContext *c, const Font *font) {
+    if (c) {
+        c->font = font;
+    }
+}
+
 void recreate_swapchain(VkContext *c) {
     int w = 0;
     int h = 0;
@@ -615,6 +624,9 @@ void recreate_swapchain(VkContext *c) {
     if (c->pipeline) {
         vk_pipeline_destroy(c->pipeline, c);
         (void)vk_pipeline_init(c->pipeline, c);
+        if (c->font) {
+            (void)vk_pipeline_upload_font(c->pipeline, c, c->font);
+        }
     }
     c->framebuffer_resized = false;
     app.dirty = true;
@@ -640,7 +652,11 @@ void render_frame(VkContext *c) {
     if (c->pipeline) {
         apply_list_layout(c);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
-        listview_emit(&b, &app);
+        if (c->font) {
+            listview_emit_text(&b, &app, c->font);
+        } else {
+            listview_emit(&b, &app);
+        }
         vertex_count = r2d_end(&b);
     }
 
