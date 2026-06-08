@@ -19,11 +19,104 @@ static void framebuffer_size_cb(GLFWwindow *window, int width, int height) {
     }
 }
 
+static void apply_list_layout(VkContext *c) {
+    if (!c) {
+        return;
+    }
+    listview_set_layout((ListLayout){
+        .row_h = 24.0f,
+        .x_name = 12.0f,
+        .x_size = 360.0f,
+        .x_date = 480.0f,
+        .top = 0.0f,
+        .viewport_w = (float)c->extent.width,
+        .viewport_h = (float)c->extent.height,
+    });
+}
+
+static void cursor_pos_framebuffer(GLFWwindow *window, double *x, double *y) {
+    double wx = 0.0;
+    double wy = 0.0;
+    int ww = 1;
+    int wh = 1;
+    int fbw = 1;
+    int fbh = 1;
+
+    glfwGetCursorPos(window, &wx, &wy);
+    glfwGetWindowSize(window, &ww, &wh);
+    glfwGetFramebufferSize(window, &fbw, &fbh);
+
+    *x = wx * (double)fbw / (double)ww;
+    *y = wy * (double)fbh / (double)wh;
+}
+
 static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mods) {
     (void)scancode;
-    (void)mods;
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS) {
+    if (action != GLFW_PRESS && action != GLFW_REPEAT) {
+        return;
+    }
+
+    VkContext *c = glfwGetWindowUserPointer(window);
+    apply_list_layout(c);
+
+    if (key == GLFW_KEY_ESCAPE) {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
+    } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_LEFT) {
+        app_back(&app);
+    } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_RIGHT) {
+        app_forward(&app);
+    } else if (key == GLFW_KEY_UP) {
+        listview_move_cursor(&app, -1);
+    } else if (key == GLFW_KEY_DOWN) {
+        listview_move_cursor(&app, 1);
+    } else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
+        if (app.cursor >= 0) {
+            listview_activate(&app, (size_t)app.cursor);
+        }
+    } else if (key == GLFW_KEY_BACKSPACE) {
+        app_go_up(&app);
+    } else if (key == GLFW_KEY_H) {
+        app_toggle_hidden(&app);
+    } else if (key == GLFW_KEY_1) {
+        app_set_sort(&app, SORT_NAME);
+    } else if (key == GLFW_KEY_2) {
+        app_set_sort(&app, SORT_SIZE);
+    } else if (key == GLFW_KEY_3) {
+        app_set_sort(&app, SORT_DATE);
+    }
+}
+
+static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
+    (void)xoffset;
+    VkContext *c = glfwGetWindowUserPointer(window);
+    apply_list_layout(c);
+    listview_scroll(&app, yoffset * 72.0);
+}
+
+static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods) {
+    if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) {
+        return;
+    }
+
+    VkContext *c = glfwGetWindowUserPointer(window);
+    apply_list_layout(c);
+
+    double mx = 0.0;
+    double my = 0.0;
+    cursor_pos_framebuffer(window, &mx, &my);
+    ptrdiff_t hit = listview_hit(&app, mx, my);
+    listview_click(&app, mx, my, (mods & GLFW_MOD_SHIFT) != 0, (mods & GLFW_MOD_CONTROL) != 0);
+
+    static double last_click_time;
+    static ptrdiff_t last_click_hit = -1;
+    double now = glfwGetTime();
+    if (hit >= 0 && hit == last_click_hit && now - last_click_time <= 0.35) {
+        listview_activate(&app, (size_t)hit);
+        last_click_hit = -1;
+        last_click_time = 0.0;
+    } else {
+        last_click_hit = hit;
+        last_click_time = now;
     }
 }
 
@@ -485,6 +578,8 @@ int vk_context_init(VkContext *c, int w, int h, const char *title) {
     glfwSetWindowUserPointer(c->window, c);
     glfwSetFramebufferSizeCallback(c->window, framebuffer_size_cb);
     glfwSetKeyCallback(c->window, key_cb);
+    glfwSetScrollCallback(c->window, scroll_cb);
+    glfwSetMouseButtonCallback(c->window, mouse_button_cb);
 
     if (create_instance(c) != 0 ||
         !vk_ok(glfwCreateWindowSurface(c->instance, c->window, NULL, &c->surface),
@@ -543,15 +638,7 @@ void render_frame(VkContext *c) {
 
     uint32_t vertex_count = 0;
     if (c->pipeline) {
-        listview_set_layout((ListLayout){
-            .row_h = 24.0f,
-            .x_name = 12.0f,
-            .x_size = 360.0f,
-            .x_date = 480.0f,
-            .top = 0.0f,
-            .viewport_w = (float)c->extent.width,
-            .viewport_h = (float)c->extent.height,
-        });
+        apply_list_layout(c);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         listview_emit(&b, &app);
         vertex_count = r2d_end(&b);

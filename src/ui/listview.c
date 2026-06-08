@@ -3,8 +3,11 @@
 #include <stdint.h>
 
 enum {
+    COL_ROW_A = 0xff242424u,
+    COL_ROW_B = 0xff2b2b2bu,
+    COL_DIR_BAR = 0xff49a078u,
     COL_SELECT = 0x663f8cffu,
-    COL_CURSOR = 0x40333333u,
+    COL_CURSOR = 0xff4a4a4au,
 };
 
 static ListLayout g_layout = {
@@ -41,6 +44,24 @@ static void clear_selection(App *app) {
     }
 }
 
+static void keep_cursor_visible(App *app) {
+    if (!app || app->cursor < 0 || g_layout.row_h <= 0.0f) {
+        return;
+    }
+
+    float y0 = (float)app->cursor * g_layout.row_h;
+    float y1 = y0 + g_layout.row_h;
+    float top = (float)app->scroll_px;
+    float bottom = top + g_layout.viewport_h;
+
+    if (y0 < top) {
+        app->scroll_px = (size_t)y0;
+    } else if (y1 > bottom) {
+        float next = y1 - g_layout.viewport_h;
+        app->scroll_px = next > 0.0f ? (size_t)next : 0;
+    }
+}
+
 void listview_set_layout(ListLayout layout) {
     if (layout.row_h > 0.0f) {
         g_layout = layout;
@@ -62,6 +83,11 @@ void listview_emit(Batch *b, App *app) {
 
     for (size_t i = first; i < last; i++) {
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->scroll_px;
+        r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h,
+                      (i & 1u) ? COL_ROW_B : COL_ROW_A);
+        if (app->entries[i].type == ENTRY_DIR) {
+            r2d_draw_rect(b, 0.0f, y, 4.0f, g_layout.row_h, COL_DIR_BAR);
+        }
         if (app->entries[i].selected) {
             r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_SELECT);
         } else if (app->cursor >= 0 && (size_t)app->cursor == i) {
@@ -92,6 +118,25 @@ void listview_scroll(App *app, double dy_px) {
     app->dirty = true;
 }
 
+void listview_move_cursor(App *app, ptrdiff_t delta) {
+    if (!app || app->n_entries == 0) {
+        return;
+    }
+
+    ptrdiff_t cursor = app->cursor < 0 ? 0 : (ptrdiff_t)app->cursor;
+    cursor += delta;
+    if (cursor < 0) {
+        cursor = 0;
+    }
+    if ((size_t)cursor >= app->n_entries) {
+        cursor = (ptrdiff_t)app->n_entries - 1;
+    }
+
+    app->cursor = (int)cursor;
+    keep_cursor_visible(app);
+    app->dirty = true;
+}
+
 void listview_click(App *app, double mx, double my, bool shift, bool ctrl) {
     ptrdiff_t hit = listview_hit(app, mx, my);
     if (!app || hit < 0) {
@@ -114,6 +159,7 @@ void listview_click(App *app, double mx, double my, bool shift, bool ctrl) {
     }
 
     app->cursor = (int)i;
+    keep_cursor_visible(app);
     app->dirty = true;
 }
 

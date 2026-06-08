@@ -78,14 +78,23 @@ int main(void) {
     listview_click(&a, 1.0, 25.0, true, false);
     assert(a.cursor == 2);
     assert(selected_count(&a) == 2);
+    assert(a.scroll_px == 10);
 
-    listview_click(&a, 1.0, 15.0, false, true);
+    listview_click(&a, 1.0, 5.0, false, true);
     assert(!a.entries[1].selected);
     assert(selected_count(&a) == 1);
 
     listview_scroll(&a, -100.0);
     assert(a.scroll_px == 10);
     assert(listview_hit(&a, 1.0, 5.0) == 1);
+
+    listview_move_cursor(&a, -100);
+    assert(a.cursor == 0);
+    assert(a.scroll_px == 0);
+
+    listview_move_cursor(&a, 100);
+    assert(a.cursor == (int)a.n_entries - 1);
+    assert(a.scroll_px == 10);
 
     Vertex verts[18] = {};
     Batch b = { .out = verts, .cap = 18, .white_u = 0.5f, .white_v = 0.5f };
