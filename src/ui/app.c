@@ -4,11 +4,15 @@
 #include "fs/path.h"
 #include "platform/platform.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 App app;
 
@@ -327,6 +331,162 @@ void app_delete_targets(App *a) {
     if (err[0]) {
         app_set_status(a, "%s", err);
     }
+}
+
+struct DirScan {
+    atomic_int refs;
+    atomic_ullong total_bytes;
+    atomic_ullong file_count;
+    atomic_ullong dir_count;
+    atomic_bool done;
+    atomic_bool cancel;
+    char root[PATH_MAX];
+};
+
+static void scan_unref(DirScan *s) {
+    if (atomic_fetch_sub(&s->refs, 1) == 1) {
+        free(s);
+    }
+}
+
+static void scan_walk(const char *path, DirScan *s) {
+    if (atomic_load(&s->cancel)) {
+        return;
+    }
+
+    DIR *d = opendir(path);
+    if (!d) {
+        return;  // skip unreadable dirs (e.g. EACCES), keep partial totals
+    }
+
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (atomic_load(&s->cancel)) {
+            break;
+        }
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) {
+            continue;
+        }
+
+        char child[PATH_MAX];
+        path_join(child, path, e->d_name);
+
+        struct stat cst;
+        if (lstat(child, &cst) != 0) {
+            continue;
+        }
+
+        if (S_ISDIR(cst.st_mode)) {
+            atomic_fetch_add(&s->dir_count, 1);
+            scan_walk(child, s);
+        } else {
+            atomic_fetch_add(&s->file_count, 1);
+            atomic_fetch_add(&s->total_bytes, (unsigned long long)cst.st_size);
+        }
+    }
+
+    closedir(d);
+}
+
+static void *scan_thread(void *arg) {
+    DirScan *s = arg;
+    scan_walk(s->root, s);
+    atomic_store(&s->done, true);
+    scan_unref(s);
+    return NULL;
+}
+
+static void props_abandon_scan(App *a) {
+    if (a->props.scan) {
+        atomic_store(&a->props.scan->cancel, true);
+        scan_unref(a->props.scan);
+        a->props.scan = NULL;
+    }
+}
+
+static void props_start_scan(App *a, const char *path) {
+    DirScan *s = calloc(1, sizeof *s);
+    if (!s) {
+        a->props.info.u.dir.scanned = true;  // no scan; show zeros as final
+        return;
+    }
+
+    atomic_init(&s->refs, 2);  // one for app, one for the worker
+    atomic_init(&s->total_bytes, 0);
+    atomic_init(&s->file_count, 0);
+    atomic_init(&s->dir_count, 0);
+    atomic_init(&s->done, false);
+    atomic_init(&s->cancel, false);
+    snprintf(s->root, sizeof s->root, "%s", path);
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, scan_thread, s) != 0) {
+        a->props.info.u.dir.scanned = true;
+        free(s);  // refs were 2 but no worker exists; sole owner frees
+        return;
+    }
+    pthread_detach(tid);
+    a->props.scan = s;
+}
+
+void app_show_properties(App *a) {
+    if (!a) {
+        return;
+    }
+
+    ptrdiff_t target = a->menu.target;
+    if (target < 0 || (size_t)target >= a->n_entries) {
+        target = a->cursor;
+    }
+    if (target < 0 || (size_t)target >= a->n_entries) {
+        return;
+    }
+
+    char p[PATH_MAX];
+    path_join(p, a->cwd, a->entries[target].name);
+
+    FileInfo fi;
+    if (fs_collect_info(p, &fi) != 0) {
+        app_set_status(a, "%s: %s", a->entries[target].name, strerror(errno));
+        return;
+    }
+
+    props_abandon_scan(a);
+    a->props.info = fi;
+    if (fi.kind == FI_DIR) {
+        props_start_scan(a, p);
+    }
+    a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
+    a->props.scroll = 0.0f;
+    a->props.open = true;
+    a->dirty = true;
+}
+
+void app_close_properties(App *a) {
+    if (!a) {
+        return;
+    }
+
+    props_abandon_scan(a);
+    a->props.open = false;
+    a->dirty = true;
+}
+
+void app_props_tick(App *a) {
+    if (!a || !a->props.open || !a->props.scan) {
+        return;
+    }
+
+    DirScan *s = a->props.scan;
+    a->props.info.u.dir.file_count = atomic_load(&s->file_count);
+    a->props.info.u.dir.dir_count = atomic_load(&s->dir_count);
+    a->props.info.u.dir.total_bytes = atomic_load(&s->total_bytes);
+    a->props.info.u.dir.scanned = atomic_load(&s->done);
+    a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
+}
+
+bool app_props_scanning(const App *a) {
+    return a && a->props.open && a->props.scan && !atomic_load(&a->props.scan->done);
 }
 
 void app_cancel_typed(App *a) {

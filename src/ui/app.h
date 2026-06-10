@@ -3,6 +3,7 @@
 
 #include "config.h"
 #include "fs/dir.h"
+#include "fs/info.h"
 #include "memory.h"
 
 #include <limits.h>
@@ -28,6 +29,17 @@ typedef struct {
     char message[PATH_MAX];
 } ConfirmDialog;
 
+typedef struct DirScan DirScan;
+
+typedef struct {
+    bool open;
+    float scroll;
+    FileInfo info;
+    DirScan *scan;
+    char lines[INFO_MAX_LINES][INFO_LINE_MAX];
+    size_t n_lines;
+} Properties;
+
 typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
@@ -38,6 +50,7 @@ typedef struct {
     char rename_from[PATH_MAX];
     ContextMenu menu;
     ConfirmDialog confirm;
+    Properties props;
     double mouse_x, mouse_y;
     char status[PATH_MAX];
 
@@ -73,6 +86,10 @@ void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);
 void app_begin_newfile(App *a);
 void app_delete_targets(App *a);
+void app_show_properties(App *a);
+void app_close_properties(App *a);
+void app_props_tick(App *a);
+bool app_props_scanning(const App *a);
 void app_cancel_typed(App *a);
 void app_typed_backspace(App *a);
 void app_typed_delete(App *a);

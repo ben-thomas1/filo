@@ -192,6 +192,39 @@ int main(void) {
     app_delete_targets(&a);
     assert(!has_name(&a, "f.t"));
 
+    for (size_t i = 0; i < a.n_entries; i++) {
+        if (strcmp(a.entries[i].name, "visible.txt") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_show_properties(&a);
+    assert(a.props.open);
+    assert(a.props.n_lines > 0);
+    app_close_properties(&a);
+    assert(!a.props.open);
+
+    char inner[PATH_MAX];
+    snprintf(inner, sizeof inner, "%s/inner.txt", sub);
+    make_file(inner);
+    app_refresh(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        if (strcmp(a.entries[i].name, "sub") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_show_properties(&a);
+    assert(a.props.open);
+    for (int i = 0; i < 5000 && !a.props.info.u.dir.scanned; i++) {
+        app_props_tick(&a);
+        usleep(1000);
+    }
+    assert(a.props.info.u.dir.scanned);
+    assert(a.props.info.u.dir.file_count == 1);
+    assert(a.props.info.u.dir.dir_count == 0);
+    assert(a.props.info.u.dir.total_bytes == 1);
+    app_close_properties(&a);
+    assert(unlink(inner) == 0);
+
     arena_destroy(&arena);
 
     assert(unlink(hidden) == 0);

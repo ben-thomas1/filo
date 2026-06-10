@@ -148,6 +148,9 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
     (void)xoffset;
     VkContext *c = glfwGetWindowUserPointer(window);
     apply_list_layout(c);
+    if (overlay_scroll(&app, yoffset * 72.0)) {
+        return;
+    }
     listview_scroll(&app, yoffset * 72.0);
 }
 
@@ -165,7 +168,9 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     cursor_pos_framebuffer(window, &mx, &my);
 
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-        overlay_open_menu(&app, mx, my);
+        if (!app.confirm.open && !app.props.open) {
+            overlay_open_menu(&app, mx, my);
+        }
         return;
     }
 
@@ -765,6 +770,7 @@ void render_frame(VkContext *c) {
     uint32_t vertex_count = 0;
     if (c->pipeline) {
         apply_list_layout(c);
+        app_props_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {
             listview_emit_text(&b, &app, c->font);

@@ -12,6 +12,7 @@ endif
 
 cc = meson.get_compiler('c')
 m = cc.find_library('m', required: false)
+threads = dependency('threads')
 glfw = dependency('glfw3')
 vk = dependency('vulkan')
 glslc = find_program('glslc')
@@ -25,6 +26,7 @@ platform_src = sys == 'darwin' ? 'src/platform/platform_macos.c' : 'src/platform
 core_sources = files(
   'src/memory.c',
   'src/fs/dir.c',
+  'src/fs/info.c',
   'src/fs/ops.c',
   'src/fs/path.c',
   'src/gfx/renderer2d.c',
@@ -39,13 +41,13 @@ filo_core = static_library('filo_core',
   core_sources,
   c_args: ['--embed-dir=' + (meson.current_source_dir() / 'third_party')],
   include_directories: [src_inc, third_party_inc],
-  dependencies: [m],
+  dependencies: [m, threads],
 )
 
 filo_core_dep = declare_dependency(
   include_directories: [src_inc, third_party_inc],
   link_with: filo_core,
-  dependencies: [m],
+  dependencies: [m, threads],
 )
 
 spvs = []
@@ -80,6 +82,11 @@ test_ops = executable('test_ops',
   dependencies: filo_core_dep,
 )
 
+test_info = executable('test_info',
+  'tests/test_info.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -103,6 +110,7 @@ test_text = executable('test_text',
 test('path', test_path)
 test('dir', test_dir)
 test('ops', test_ops)
+test('info', test_info)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)
