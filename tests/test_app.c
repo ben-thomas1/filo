@@ -477,6 +477,21 @@ int main(void) {
     assert(unlink(m2) == 0);
     assert(fs_remove_recursive(trashdir) == 0);
 
+    /* auto-refresh picks up external changes and keeps the cursor by name */
+    char ar[PATH_MAX];
+    snprintf(ar, sizeof ar, "%s/keepme.txt", root);
+    make_file(ar);
+    app_refresh(&a);
+    set_cursor(&a, "keepme.txt");
+    char extern_new[PATH_MAX];
+    snprintf(extern_new, sizeof extern_new, "%s/znewfile.txt", root);
+    make_file(extern_new);
+    app_auto_refresh(&a);
+    assert(has_name(&a, "znewfile.txt"));
+    assert(a.cursor >= 0 && strcmp(a.entries[a.cursor].name, "keepme.txt") == 0);
+    assert(unlink(ar) == 0);
+    assert(unlink(extern_new) == 0);
+
     arena_destroy(&arena);
 
     assert(unlink(hidden) == 0);

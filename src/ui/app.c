@@ -313,6 +313,32 @@ void app_refresh(App *a) {
     (void)load_entries(a);
 }
 
+void app_auto_refresh(App *a) {
+    if (!a) {
+        return;
+    }
+
+    char keep[256] = { 0 };
+    if (a->cursor >= 0 && (size_t)a->cursor < a->n_entries) {
+        snprintf(keep, sizeof keep, "%s", a->entries[a->cursor].name);
+    }
+    size_t scroll = a->scroll_px;
+
+    if (load_entries(a) != 0) {
+        return;
+    }
+
+    if (keep[0]) {
+        for (size_t i = 0; i < a->n_entries; i++) {
+            if (strcmp(a->entries[i].name, keep) == 0) {
+                a->cursor = (int)i;
+                break;
+            }
+        }
+    }
+    a->scroll_px = scroll;
+}
+
 void app_filter_begin(App *a) {
     if (!a) {
         return;

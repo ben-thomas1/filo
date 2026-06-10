@@ -126,6 +126,7 @@ void app_forward(App *a);
 void app_set_sort(App *a, SortMode s);
 void app_toggle_hidden(App *a);
 void app_refresh(App *a);
+void app_auto_refresh(App *a);
 void app_home(App *a);
 void app_begin_typed(App *a, const char *prefix);
 void app_begin_rename(App *a);

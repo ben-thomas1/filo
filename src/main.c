@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
     app.dirty = true;
     bool prev_busy = false;
     while (!glfwWindowShouldClose(vk.window)) {
+        watch_poll(&app);
         bool busy = app_props_scanning(&app) || app_paste_active(&app);
         if (app.dirty || busy || prev_busy) {
             render_frame(&vk);
@@ -74,6 +75,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    watch_shutdown();
     tree_free(&tree);
     vk_pipeline_destroy(&pipeline, &vk);
     vk_context_destroy(&vk);

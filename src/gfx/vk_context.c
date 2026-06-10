@@ -9,6 +9,8 @@
 #include "ui/tree.h"
 
 #include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -890,6 +892,65 @@ void recreate_swapchain(VkContext *c) {
     }
     c->framebuffer_resized = false;
     app.dirty = true;
+}
+
+static struct {
+    DirWatch *w;
+    pthread_t tid;
+    bool running;
+    char path[PATH_MAX];
+    atomic_bool changed;
+} g_watch;
+
+static void *watch_thread(void *arg) {
+    DirWatch *w = arg;
+    while (platform_dirwatch_wait(w)) {
+        atomic_store(&g_watch.changed, true);
+        glfwPostEmptyEvent();
+    }
+    return NULL;
+}
+
+static void watch_stop(void) {
+    if (!g_watch.running) {
+        return;
+    }
+    platform_dirwatch_stop(g_watch.w);
+    pthread_join(g_watch.tid, NULL);
+    platform_dirwatch_close(g_watch.w);
+    g_watch.w = NULL;
+    g_watch.running = false;
+}
+
+static void watch_start(const char *path) {
+    DirWatch *w = platform_dirwatch_open(path);
+    if (!w) {
+        snprintf(g_watch.path, sizeof g_watch.path, "%s", path);  // remember to avoid retry storms
+        return;
+    }
+    atomic_store(&g_watch.changed, false);
+    if (pthread_create(&g_watch.tid, NULL, watch_thread, w) != 0) {
+        platform_dirwatch_close(w);
+        return;
+    }
+    g_watch.w = w;
+    g_watch.running = true;
+    snprintf(g_watch.path, sizeof g_watch.path, "%s", path);
+}
+
+void watch_poll(App *app) {
+    if (strcmp(g_watch.path, app->cwd) != 0) {
+        watch_stop();
+        watch_start(app->cwd);
+    }
+    if (atomic_load(&g_watch.changed)) {
+        atomic_store(&g_watch.changed, false);
+        app_auto_refresh(app);
+    }
+}
+
+void watch_shutdown(void) {
+    watch_stop();
 }
 
 void render_frame(VkContext *c) {

@@ -99,6 +99,11 @@ test_fuzzy = executable('test_fuzzy',
   dependencies: filo_core_dep,
 )
 
+test_watch = executable('test_watch',
+  'tests/test_watch.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -125,6 +130,7 @@ test('ops', test_ops)
 test('info', test_info)
 test('tree', test_tree)
 test('fuzzy', test_fuzzy)
+test('watch', test_watch)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)

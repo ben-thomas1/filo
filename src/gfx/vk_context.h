@@ -2,6 +2,7 @@
 #define FILO_GFX_VK_CONTEXT_H
 
 #include "config.h"
+#include "ui/app.h"
 
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
@@ -44,5 +45,7 @@ void vk_context_set_font(VkContext *c, const Font *font);
 void vk_context_destroy(VkContext *c);
 void recreate_swapchain(VkContext *c);
 void render_frame(VkContext *c);
+void watch_poll(App *app);
+void watch_shutdown(void);
 
 #endif
