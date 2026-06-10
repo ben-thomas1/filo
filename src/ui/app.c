@@ -489,6 +489,171 @@ bool app_props_scanning(const App *a) {
     return a && a->props.open && a->props.scan && !atomic_load(&a->props.scan->done);
 }
 
+void app_clipboard_set(App *a, ClipMode mode) {
+    if (!a || mode == CLIP_NONE) {
+        return;
+    }
+
+    a->clip.n = 0;
+    snprintf(a->clip.source_dir, sizeof a->clip.source_dir, "%s", a->cwd);
+
+    size_t selected = 0;
+    for (size_t i = 0; i < a->n_entries; i++) {
+        selected += a->entries[i].selected ? 1u : 0u;
+    }
+
+    if (selected > 0) {
+        for (size_t i = 0; i < a->n_entries && a->clip.n < MAX_CLIP; i++) {
+            if (a->entries[i].selected) {
+                snprintf(a->clip.names[a->clip.n++], 256, "%s", a->entries[i].name);
+            }
+        }
+    } else if (a->cursor >= 0 && (size_t)a->cursor < a->n_entries) {
+        snprintf(a->clip.names[a->clip.n++], 256, "%s", a->entries[a->cursor].name);
+    }
+
+    if (a->clip.n == 0) {
+        a->clip.mode = CLIP_NONE;
+        return;
+    }
+
+    a->clip.mode = mode;
+    app_set_status(a, "%s %zu item%s", mode == CLIP_CUT ? "Cut" : "Copied",
+                   a->clip.n, a->clip.n == 1 ? "" : "s");
+    a->dirty = true;
+}
+
+struct PasteJob {
+    atomic_int refs;
+    atomic_bool done;
+    atomic_bool cancel;
+    atomic_ullong done_count;
+    atomic_int err_no;
+    char err_name[256];
+    size_t n;
+    ClipMode mode;
+    char source_dir[PATH_MAX];
+    char dest_dir[PATH_MAX];
+    char names[MAX_CLIP][256];
+};
+
+static void paste_unref(PasteJob *j) {
+    if (atomic_fetch_sub(&j->refs, 1) == 1) {
+        free(j);
+    }
+}
+
+static void *paste_thread(void *arg) {
+    PasteJob *j = arg;
+    bool same_dir = strcmp(j->source_dir, j->dest_dir) == 0;
+
+    for (size_t i = 0; i < j->n; i++) {
+        if (atomic_load(&j->cancel)) {
+            break;
+        }
+
+        if (j->mode == CLIP_CUT && same_dir) {
+            atomic_fetch_add(&j->done_count, 1);
+            continue;
+        }
+
+        char src[PATH_MAX];
+        char dst[PATH_MAX];
+        path_join(src, j->source_dir, j->names[i]);
+        fs_unique_path(j->dest_dir, j->names[i], dst);
+
+        int rc = j->mode == CLIP_COPY ? fs_copy_recursive(src, dst) : fs_move(src, dst);
+        if (rc != 0 && atomic_load(&j->err_no) == 0) {
+            snprintf(j->err_name, sizeof j->err_name, "%s", j->names[i]);
+            atomic_store(&j->err_no, errno);
+        }
+        atomic_fetch_add(&j->done_count, 1);
+    }
+
+    atomic_store(&j->done, true);
+    paste_unref(j);
+    return NULL;
+}
+
+void app_paste(App *a) {
+    if (!a) {
+        return;
+    }
+    if (a->clip.mode == CLIP_NONE || a->clip.n == 0) {
+        app_set_status(a, "Clipboard is empty");
+        return;
+    }
+    if (a->paste) {
+        app_set_status(a, "Paste already in progress");
+        return;
+    }
+
+    PasteJob *j = calloc(1, sizeof *j);
+    if (!j) {
+        app_set_status(a, "Out of memory");
+        return;
+    }
+
+    atomic_init(&j->refs, 2);
+    atomic_init(&j->done, false);
+    atomic_init(&j->cancel, false);
+    atomic_init(&j->done_count, 0);
+    atomic_init(&j->err_no, 0);
+    j->n = a->clip.n;
+    j->mode = a->clip.mode;
+    snprintf(j->source_dir, sizeof j->source_dir, "%s", a->clip.source_dir);
+    snprintf(j->dest_dir, sizeof j->dest_dir, "%s", a->cwd);
+    for (size_t i = 0; i < j->n; i++) {
+        snprintf(j->names[i], 256, "%s", a->clip.names[i]);
+    }
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, paste_thread, j) != 0) {
+        free(j);
+        app_set_status(a, "Cannot start paste");
+        return;
+    }
+    pthread_detach(tid);
+    a->paste = j;
+    a->dirty = true;
+}
+
+void app_paste_tick(App *a) {
+    if (!a || !a->paste) {
+        return;
+    }
+
+    PasteJob *j = a->paste;
+    if (!atomic_load(&j->done)) {
+        app_set_status(a, "Pasting %llu/%zu...",
+                       (unsigned long long)atomic_load(&j->done_count), j->n);
+        return;
+    }
+
+    bool was_cut = j->mode == CLIP_CUT;
+    int en = atomic_load(&j->err_no);
+    char err_name[256];
+    snprintf(err_name, sizeof err_name, "%s", j->err_name);
+    size_t n = j->n;
+
+    a->paste = NULL;
+    paste_unref(j);
+
+    app_refresh(a);
+    if (en != 0) {
+        app_set_status(a, "%s: %s", err_name, strerror(en));
+    } else {
+        app_set_status(a, "Pasted %zu item%s", n, n == 1 ? "" : "s");
+    }
+    if (was_cut) {
+        a->clip.mode = CLIP_NONE;
+    }
+}
+
+bool app_paste_active(const App *a) {
+    return a && a->paste && !atomic_load(&a->paste->done);
+}
+
 void app_cancel_typed(App *a) {
     if (!a) {
         return;

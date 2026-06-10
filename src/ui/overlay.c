@@ -44,6 +44,9 @@ enum {
 };
 
 typedef enum {
+    MI_CUT,
+    MI_COPY,
+    MI_PASTE,
     MI_RENAME,
     MI_DELETE,
     MI_PROPERTIES,
@@ -56,7 +59,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 5
+#define MENU_MAX_ROWS 8
 
 typedef struct {
     float x, y, w, h;
@@ -69,9 +72,14 @@ static bool in_rect(Rect r, double x, double y) {
 static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     size_t n = 0;
     if (app->menu.has_target) {
+        rows[n++] = (MenuRow){ MI_CUT, "Cut" };
+        rows[n++] = (MenuRow){ MI_COPY, "Copy" };
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
         rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
         rows[n++] = (MenuRow){ MI_PROPERTIES, "Properties" };
+    }
+    if (app->clip.mode != CLIP_NONE) {
+        rows[n++] = (MenuRow){ MI_PASTE, "Paste" };
     }
     rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
     rows[n++] = (MenuRow){ MI_NEW_FILE, "New File" };
@@ -240,6 +248,18 @@ static bool consume_menu_click(App *app, double mx, double my) {
     }
 
     switch (rows[idx].action) {
+    case MI_CUT:
+        overlay_close(app);
+        app_clipboard_set(app, CLIP_CUT);
+        break;
+    case MI_COPY:
+        overlay_close(app);
+        app_clipboard_set(app, CLIP_COPY);
+        break;
+    case MI_PASTE:
+        overlay_close(app);
+        app_paste(app);
+        break;
     case MI_RENAME:
         overlay_close(app);
         app_begin_rename(app);

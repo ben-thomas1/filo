@@ -286,6 +286,18 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
     text_draw(b, font, 12.0f, status_base, status, col);
 }
 
+static bool is_cut_source(const App *app, const char *name) {
+    if (app->clip.mode != CLIP_CUT || strcmp(app->clip.source_dir, app->cwd) != 0) {
+        return false;
+    }
+    for (size_t i = 0; i < app->clip.n; i++) {
+        if (strcmp(app->clip.names[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void listview_emit_text(Batch *b, App *app, const Font *font) {
     listview_emit(b, app);
     if (!b || !app || !font || g_layout.row_h <= 0.0f) {
@@ -303,6 +315,9 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->scroll_px;
         float baseline = y + (g_layout.row_h - font->px) * 0.5f + font->ascent;
         uint32_t name_col = e->type == ENTRY_DIR ? COL_DIR_TEXT : COL_TEXT;
+        if (is_cut_source(app, e->name)) {
+            name_col = COL_DIM;
+        }
         text_draw(b, font, g_layout.x_name, baseline, e->name, name_col);
 
         char date[32];

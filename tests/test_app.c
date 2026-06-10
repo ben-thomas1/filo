@@ -26,6 +26,22 @@ static bool has_name(const App *a, const char *name) {
     return false;
 }
 
+static void set_cursor(App *a, const char *name) {
+    for (size_t i = 0; i < a->n_entries; i++) {
+        if (strcmp(a->entries[i].name, name) == 0) {
+            a->cursor = (int)i;
+        }
+    }
+}
+
+static void wait_paste(App *a) {
+    for (int i = 0; i < 5000 && app_paste_active(a); i++) {
+        app_paste_tick(a);
+        usleep(1000);
+    }
+    app_paste_tick(a);  // finalize: refresh + clear job
+}
+
 int main(void) {
     char tmpl[] = "/tmp/filo-test-app-XXXXXX";
     assert(mkdtemp(tmpl));
@@ -224,6 +240,36 @@ int main(void) {
     assert(a.props.info.u.dir.total_bytes == 1);
     app_close_properties(&a);
     assert(unlink(inner) == 0);
+
+    /* clipboard: copy + paste auto-renames in the same dir */
+    app_refresh(&a);
+    set_cursor(&a, "visible.txt");
+    app_clipboard_set(&a, CLIP_COPY);
+    app_paste(&a);
+    wait_paste(&a);
+    assert(has_name(&a, "visible copy.txt"));
+
+    app_paste(&a);
+    wait_paste(&a);
+    assert(has_name(&a, "visible copy 2.txt"));
+
+    /* cut + paste into sub moves and clears the clipboard */
+    set_cursor(&a, "visible copy.txt");
+    app_clipboard_set(&a, CLIP_CUT);
+    app_enter_dir(&a, "sub");
+    app_paste(&a);
+    wait_paste(&a);
+    assert(has_name(&a, "visible copy.txt"));
+    assert(a.clip.mode == CLIP_NONE);
+
+    char subcopy[PATH_MAX];
+    snprintf(subcopy, sizeof subcopy, "%s/sub/visible copy.txt", root);
+    assert(unlink(subcopy) == 0);
+    char rootcopy2[PATH_MAX];
+    snprintf(rootcopy2, sizeof rootcopy2, "%s/visible copy 2.txt", root);
+    assert(unlink(rootcopy2) == 0);
+    app_go_up(&a);
+    assert(strcmp(a.cwd, root) == 0);
 
     arena_destroy(&arena);
 

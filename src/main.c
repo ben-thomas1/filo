@@ -52,16 +52,16 @@ int main(int argc, char **argv) {
     vk_context_set_font(&vk, &font);
 
     app.dirty = true;
-    bool prev_scanning = false;
+    bool prev_busy = false;
     while (!glfwWindowShouldClose(vk.window)) {
-        bool scanning = app_props_scanning(&app);
-        if (app.dirty || scanning || prev_scanning) {
+        bool busy = app_props_scanning(&app) || app_paste_active(&app);
+        if (app.dirty || busy || prev_busy) {
             render_frame(&vk);
             app.dirty = false;
         }
-        prev_scanning = scanning;
+        prev_busy = busy;
 
-        if (scanning) {
+        if (busy) {
             glfwWaitEventsTimeout(0.05);
         } else {
             glfwWaitEvents();

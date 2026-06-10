@@ -87,6 +87,61 @@ int main(void) {
     assert(fs_remove_recursive(missing) == -1);
     assert(errno == ENOENT);
 
+    /* fs_copy_recursive: tree copied, source intact */
+    char ctree[PATH_MAX];
+    char cfile[PATH_MAX];
+    char csub[PATH_MAX];
+    char csubf[PATH_MAX];
+    path_join(ctree, root, "ctree");
+    assert(fs_mkdir(ctree) == 0);
+    path_join(cfile, ctree, "f.txt");
+    make_file(cfile);
+    path_join(csub, ctree, "s");
+    assert(fs_mkdir(csub) == 0);
+    path_join(csubf, csub, "g.txt");
+    make_file(csubf);
+
+    char cdst[PATH_MAX];
+    path_join(cdst, root, "ctree-copy");
+    assert(fs_copy_recursive(ctree, cdst) == 0);
+    char check[PATH_MAX];
+    path_join(check, cdst, "f.txt");
+    assert(exists(check));
+    path_join(check, cdst, "s/g.txt");
+    assert(exists(check));
+    assert(exists(cfile)); /* source still present */
+
+    /* fs_move within a dir: source gone, dest present */
+    char msrc[PATH_MAX];
+    char mdst[PATH_MAX];
+    path_join(msrc, root, "mv-src.txt");
+    make_file(msrc);
+    path_join(mdst, root, "mv-dst.txt");
+    assert(fs_move(msrc, mdst) == 0);
+    assert(!exists(msrc));
+    assert(exists(mdst));
+
+    /* fs_unique_path: name -> name copy -> name copy 2, with extension */
+    char u1[PATH_MAX];
+    char u2[PATH_MAX];
+    char u3[PATH_MAX];
+    char base[PATH_MAX];
+    path_join(base, root, "u.txt");
+    make_file(base);
+    fs_unique_path(root, "u.txt", u1);
+    assert(strcmp(u1 + strlen(root), "/u copy.txt") == 0);
+    make_file(u1);
+    fs_unique_path(root, "u.txt", u2);
+    assert(strcmp(u2 + strlen(root), "/u copy 2.txt") == 0);
+    fs_unique_path(root, "absent.txt", u3);
+    assert(strcmp(u3 + strlen(root), "/absent.txt") == 0);
+
+    assert(fs_remove_recursive(ctree) == 0);
+    assert(fs_remove_recursive(cdst) == 0);
+    assert(unlink(mdst) == 0);
+    assert(unlink(base) == 0);
+    assert(unlink(u1) == 0);
+
     assert(rmdir(root) == 0);
     return 0;
 }

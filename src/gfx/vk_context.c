@@ -91,7 +91,13 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    if (key == GLFW_KEY_ESCAPE) {
+    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_C) {
+        app_clipboard_set(&app, CLIP_COPY);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_X) {
+        app_clipboard_set(&app, CLIP_CUT);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_V) {
+        app_paste(&app);
+    } else if (key == GLFW_KEY_ESCAPE) {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
     } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_LEFT) {
         app_back(&app);
@@ -771,6 +777,7 @@ void render_frame(VkContext *c) {
     if (c->pipeline) {
         apply_list_layout(c);
         app_props_tick(&app);
+        app_paste_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {
             listview_emit_text(&b, &app, c->font);

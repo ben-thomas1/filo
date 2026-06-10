@@ -30,6 +30,7 @@ typedef struct {
 } ConfirmDialog;
 
 typedef struct DirScan DirScan;
+typedef struct PasteJob PasteJob;
 
 typedef struct {
     bool open;
@@ -39,6 +40,19 @@ typedef struct {
     char lines[INFO_MAX_LINES][INFO_LINE_MAX];
     size_t n_lines;
 } Properties;
+
+typedef enum {
+    CLIP_NONE,
+    CLIP_COPY,
+    CLIP_CUT,
+} ClipMode;
+
+typedef struct {
+    ClipMode mode;
+    char source_dir[PATH_MAX];
+    char names[MAX_CLIP][256];
+    size_t n;
+} Clipboard;
 
 typedef struct {
     char cwd[PATH_MAX];
@@ -51,6 +65,8 @@ typedef struct {
     ContextMenu menu;
     ConfirmDialog confirm;
     Properties props;
+    Clipboard clip;
+    PasteJob *paste;
     double mouse_x, mouse_y;
     char status[PATH_MAX];
 
@@ -90,6 +106,10 @@ void app_show_properties(App *a);
 void app_close_properties(App *a);
 void app_props_tick(App *a);
 bool app_props_scanning(const App *a);
+void app_clipboard_set(App *a, ClipMode mode);
+void app_paste(App *a);
+void app_paste_tick(App *a);
+bool app_paste_active(const App *a);
 void app_cancel_typed(App *a);
 void app_typed_backspace(App *a);
 void app_typed_delete(App *a);
