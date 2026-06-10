@@ -23,7 +23,10 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    tree_init(&tree, have_home ? home : "/");
+    tree_init(&tree, "/");
+    if (have_home) {
+        tree_reveal(&tree, home, app.show_hidden);
+    }
 
     VkContext vk;
     if (vk_context_init(&vk, 1024, 768, "filo") != 0) {

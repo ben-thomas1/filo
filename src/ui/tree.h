@@ -30,6 +30,7 @@ void tree_init(Tree *t, const char *root_path);
 void tree_free(Tree *t);
 void tree_toggle(Tree *t, TreeNode *n, bool show_hidden);
 void tree_toggle_path(Tree *t, const char *path, bool show_hidden);
+void tree_reveal(Tree *t, const char *path, bool show_hidden);
 void tree_refresh(Tree *t, bool show_hidden);
 size_t tree_visible_count(const Tree *t);
 bool tree_target_path(const Tree *t, double mx, double my, char out[PATH_MAX]);

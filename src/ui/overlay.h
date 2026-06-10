@@ -6,6 +6,7 @@
 #include "ui/app.h"
 
 bool overlay_active(const App *app);
+void overlay_confirm_delete(App *app);
 void overlay_open_menu(App *app, double mx, double my);
 bool overlay_consume_click(App *app, double mx, double my);
 bool overlay_scroll(App *app, double dy);

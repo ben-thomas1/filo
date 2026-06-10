@@ -197,6 +197,36 @@ static void expand_path(Tree *t, const char *path, bool show_hidden) {
     }
 }
 
+static bool reveal_index(const TreeNode *n, const char *path, int *cur, int *out) {
+    if (strcmp(n->path, path) == 0) {
+        *out = *cur;
+        return true;
+    }
+    (*cur)++;
+    if (n->expanded) {
+        for (size_t i = 0; i < n->n_children; i++) {
+            if (reveal_index(&n->children[i], path, cur, out)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void tree_reveal(Tree *t, const char *path, bool show_hidden) {
+    if (!t || !t->root || !path) {
+        return;
+    }
+    expand_path(t, path, show_hidden);
+
+    int cur = 0;
+    int idx = -1;
+    if (reveal_index(t->root, path, &cur, &idx) && idx >= 0) {
+        float y = (float)idx * ROW_H - ROW_H * 2.0f;
+        t->scroll = y > 0.0f ? y : 0.0f;
+    }
+}
+
 void tree_refresh(Tree *t, bool show_hidden) {
     if (!t || !t->root) {
         return;

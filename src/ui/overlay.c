@@ -172,6 +172,25 @@ static void build_confirm_message(const App *app, char out[PATH_MAX]) {
     }
 }
 
+void overlay_confirm_delete(App *app) {
+    if (!app || app->n_entries == 0) {
+        return;
+    }
+    size_t sel = 0;
+    for (size_t i = 0; i < app->n_entries; i++) {
+        sel += app->entries[i].selected ? 1u : 0u;
+    }
+    if (sel == 0) {
+        if (app->cursor < 0) {
+            return;
+        }
+        app->menu.target = app->cursor;
+    }
+    build_confirm_message(app, app->confirm.message);
+    app->confirm.open = true;
+    app->dirty = true;
+}
+
 bool overlay_active(const App *app) {
     return app && (app->menu.open || app->confirm.open || app->props.open);
 }

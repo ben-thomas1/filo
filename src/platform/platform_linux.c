@@ -49,7 +49,7 @@ DirWatch *platform_dirwatch_open(const char *path) {
     }
     int wd = inotify_add_watch(ifd, path,
                                IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
-                                   IN_MOVE_SELF | IN_DELETE_SELF);
+                                   IN_MOVE_SELF | IN_DELETE_SELF | IN_MODIFY);
     if (wd < 0) {
         close(ifd);
         return NULL;

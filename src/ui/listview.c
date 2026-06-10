@@ -39,6 +39,7 @@ static const ToolbarButton BUTTONS[] = {
     { LIST_BUTTON_REFRESH, 386.0f, 128.0f, "Refresh" },
     { LIST_BUTTON_HIDDEN, 522.0f, 118.0f, "Hidden" },
     { LIST_BUTTON_SEARCH, 650.0f, 110.0f, "Search" },
+    { LIST_BUTTON_DELETE, 768.0f, 110.0f, "Delete" },
 };
 
 enum {
@@ -201,6 +202,8 @@ static bool button_enabled(const App *app, ListButton action) {
     case LIST_BUTTON_HIDDEN:
     case LIST_BUTTON_SEARCH:
         return true;
+    case LIST_BUTTON_DELETE:
+        return app->n_entries > 0;
     }
     return false;
 }
@@ -360,8 +363,6 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
         return;
     }
 
-    emit_chrome(b, app, font);
-
     size_t first = (size_t)((float)app->scroll_px / g_layout.row_h);
     size_t visible = (size_t)(g_layout.viewport_h / g_layout.row_h) + 2;
     size_t last = min_size(first + visible, app->n_entries);
@@ -387,6 +388,8 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
             text_draw(b, font, g_layout.x_size, baseline, size, COL_DIM);
         }
     }
+
+    emit_chrome(b, app, font);  // drawn last so chrome covers any row overflow
 }
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {

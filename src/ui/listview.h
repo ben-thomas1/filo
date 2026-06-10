@@ -27,6 +27,7 @@ typedef enum {
     LIST_BUTTON_REFRESH,
     LIST_BUTTON_HIDDEN,
     LIST_BUTTON_SEARCH,
+    LIST_BUTTON_DELETE,
 } ListButton;
 
 void listview_set_layout(ListLayout layout);

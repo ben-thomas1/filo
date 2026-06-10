@@ -307,6 +307,9 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         case LIST_BUTTON_SEARCH:
             app_filter_begin(&app);
             break;
+        case LIST_BUTTON_DELETE:
+            overlay_confirm_delete(&app);
+            break;
         case LIST_BUTTON_NONE:
             break;
         }
