@@ -34,6 +34,7 @@ core_sources = files(
   'src/ui/app.c',
   'src/ui/listview.c',
   'src/ui/overlay.c',
+  'src/ui/tree.c',
   platform_src,
 )
 
@@ -87,6 +88,11 @@ test_info = executable('test_info',
   dependencies: filo_core_dep,
 )
 
+test_tree = executable('test_tree',
+  'tests/test_tree.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -111,6 +117,7 @@ test('path', test_path)
 test('dir', test_dir)
 test('ops', test_ops)
 test('info', test_info)
+test('tree', test_tree)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)

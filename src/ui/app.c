@@ -3,6 +3,7 @@
 #include "fs/ops.h"
 #include "fs/path.h"
 #include "platform/platform.h"
+#include "ui/tree.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -89,6 +90,16 @@ void app_enter_dir(App *a, const char *name) {
     char joined[PATH_MAX];
     path_join(joined, a->cwd, name);
     if (app_set_cwd(a, joined) == 0) {
+        history_push_current(a);
+    }
+}
+
+void app_open_path(App *a, const char *abs_path) {
+    if (!a || !abs_path) {
+        return;
+    }
+
+    if (app_set_cwd(a, abs_path) == 0) {
         history_push_current(a);
     }
 }
@@ -532,6 +543,7 @@ struct PasteJob {
     char err_name[256];
     size_t n;
     ClipMode mode;
+    bool consume_clip;
     char source_dir[PATH_MAX];
     char dest_dir[PATH_MAX];
     char names[MAX_CLIP][256];
@@ -543,6 +555,14 @@ static void paste_unref(PasteJob *j) {
     }
 }
 
+static bool path_within(const char *inner, const char *outer) {
+    size_t n = strlen(outer);
+    if (strncmp(inner, outer, n) != 0) {
+        return false;
+    }
+    return inner[n] == '\0' || inner[n] == '/';
+}
+
 static void *paste_thread(void *arg) {
     PasteJob *j = arg;
     bool same_dir = strcmp(j->source_dir, j->dest_dir) == 0;
@@ -552,14 +572,25 @@ static void *paste_thread(void *arg) {
             break;
         }
 
-        if (j->mode == CLIP_CUT && same_dir) {
-            atomic_fetch_add(&j->done_count, 1);
-            continue;
+        char src[PATH_MAX];
+        path_join(src, j->source_dir, j->names[i]);
+
+        if (j->mode == CLIP_CUT) {
+            if (same_dir) {
+                atomic_fetch_add(&j->done_count, 1);
+                continue;  // moving within the same dir is a no-op
+            }
+            if (path_within(j->dest_dir, src)) {
+                if (atomic_load(&j->err_no) == 0) {
+                    snprintf(j->err_name, sizeof j->err_name, "%s", j->names[i]);
+                    atomic_store(&j->err_no, EINVAL);  // into itself/descendant
+                }
+                atomic_fetch_add(&j->done_count, 1);
+                continue;
+            }
         }
 
-        char src[PATH_MAX];
         char dst[PATH_MAX];
-        path_join(src, j->source_dir, j->names[i]);
         fs_unique_path(j->dest_dir, j->names[i], dst);
 
         int rc = j->mode == CLIP_COPY ? fs_copy_recursive(src, dst) : fs_move(src, dst);
@@ -575,6 +606,39 @@ static void *paste_thread(void *arg) {
     return NULL;
 }
 
+static void start_paste_job(App *a, const char *src_dir, const char *dest_dir,
+                            char names[][256], size_t n, ClipMode mode, bool consume_clip) {
+    PasteJob *j = calloc(1, sizeof *j);
+    if (!j) {
+        app_set_status(a, "Out of memory");
+        return;
+    }
+
+    atomic_init(&j->refs, 2);
+    atomic_init(&j->done, false);
+    atomic_init(&j->cancel, false);
+    atomic_init(&j->done_count, 0);
+    atomic_init(&j->err_no, 0);
+    j->n = n;
+    j->mode = mode;
+    j->consume_clip = consume_clip;
+    snprintf(j->source_dir, sizeof j->source_dir, "%s", src_dir);
+    snprintf(j->dest_dir, sizeof j->dest_dir, "%s", dest_dir);
+    for (size_t i = 0; i < n; i++) {
+        snprintf(j->names[i], 256, "%s", names[i]);
+    }
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, paste_thread, j) != 0) {
+        free(j);
+        app_set_status(a, "Cannot start operation");
+        return;
+    }
+    pthread_detach(tid);
+    a->paste = j;
+    a->dirty = true;
+}
+
 void app_paste(App *a) {
     if (!a) {
         return;
@@ -588,34 +652,8 @@ void app_paste(App *a) {
         return;
     }
 
-    PasteJob *j = calloc(1, sizeof *j);
-    if (!j) {
-        app_set_status(a, "Out of memory");
-        return;
-    }
-
-    atomic_init(&j->refs, 2);
-    atomic_init(&j->done, false);
-    atomic_init(&j->cancel, false);
-    atomic_init(&j->done_count, 0);
-    atomic_init(&j->err_no, 0);
-    j->n = a->clip.n;
-    j->mode = a->clip.mode;
-    snprintf(j->source_dir, sizeof j->source_dir, "%s", a->clip.source_dir);
-    snprintf(j->dest_dir, sizeof j->dest_dir, "%s", a->cwd);
-    for (size_t i = 0; i < j->n; i++) {
-        snprintf(j->names[i], 256, "%s", a->clip.names[i]);
-    }
-
-    pthread_t tid;
-    if (pthread_create(&tid, NULL, paste_thread, j) != 0) {
-        free(j);
-        app_set_status(a, "Cannot start paste");
-        return;
-    }
-    pthread_detach(tid);
-    a->paste = j;
-    a->dirty = true;
+    start_paste_job(a, a->clip.source_dir, a->cwd, a->clip.names, a->clip.n,
+                    a->clip.mode, a->clip.mode == CLIP_CUT);
 }
 
 void app_paste_tick(App *a) {
@@ -630,7 +668,8 @@ void app_paste_tick(App *a) {
         return;
     }
 
-    bool was_cut = j->mode == CLIP_CUT;
+    bool consume_clip = j->consume_clip;
+    ClipMode mode = j->mode;
     int en = atomic_load(&j->err_no);
     char err_name[256];
     snprintf(err_name, sizeof err_name, "%s", j->err_name);
@@ -640,18 +679,78 @@ void app_paste_tick(App *a) {
     paste_unref(j);
 
     app_refresh(a);
+    tree_refresh(&tree, a->show_hidden);
     if (en != 0) {
         app_set_status(a, "%s: %s", err_name, strerror(en));
     } else {
-        app_set_status(a, "Pasted %zu item%s", n, n == 1 ? "" : "s");
+        app_set_status(a, "%s %zu item%s", mode == CLIP_COPY ? "Copied" : "Moved",
+                       n, n == 1 ? "" : "s");
     }
-    if (was_cut) {
+    if (consume_clip) {
         a->clip.mode = CLIP_NONE;
     }
 }
 
 bool app_paste_active(const App *a) {
     return a && a->paste && !atomic_load(&a->paste->done);
+}
+
+size_t app_drag_capture(App *a, ptrdiff_t origin) {
+    if (!a) {
+        return 0;
+    }
+
+    a->drag.n = 0;
+    snprintf(a->drag.source_dir, sizeof a->drag.source_dir, "%s", a->cwd);
+
+    size_t selected = 0;
+    for (size_t i = 0; i < a->n_entries; i++) {
+        selected += a->entries[i].selected ? 1u : 0u;
+    }
+
+    if (selected > 0) {
+        for (size_t i = 0; i < a->n_entries && a->drag.n < MAX_CLIP; i++) {
+            if (a->entries[i].selected) {
+                snprintf(a->drag.names[a->drag.n++], 256, "%s", a->entries[i].name);
+            }
+        }
+    } else if (origin >= 0 && (size_t)origin < a->n_entries) {
+        snprintf(a->drag.names[a->drag.n++], 256, "%s", a->entries[origin].name);
+    }
+
+    return a->drag.n;
+}
+
+size_t app_drag_capture_path(App *a, const char *abs_path) {
+    if (!a || !abs_path || strcmp(abs_path, "/") == 0) {
+        return 0;
+    }
+
+    const char *base = path_basename(abs_path);
+    if (base[0] == '\0') {
+        return 0;
+    }
+
+    path_parent(a->drag.source_dir, abs_path);
+    snprintf(a->drag.names[0], 256, "%s", base);
+    a->drag.n = 1;
+    return 1;
+}
+
+void app_drop_move(App *a, const char *dest_dir) {
+    if (!a || a->drag.n == 0 || !dest_dir) {
+        return;
+    }
+    if (a->paste) {
+        app_set_status(a, "Operation already in progress");
+        return;
+    }
+    if (strcmp(a->drag.source_dir, dest_dir) == 0) {
+        return;  // dropped back into the same directory
+    }
+
+    start_paste_job(a, a->drag.source_dir, dest_dir, a->drag.names, a->drag.n,
+                    CLIP_CUT, false);
 }
 
 void app_cancel_typed(App *a) {

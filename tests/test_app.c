@@ -271,6 +271,79 @@ int main(void) {
     app_go_up(&a);
     assert(strcmp(a.cwd, root) == 0);
 
+    /* drag-move: capture + drop into sub; clipboard left untouched */
+    set_cursor(&a, "visible.txt");
+    app_clipboard_set(&a, CLIP_COPY);
+    char dragme[PATH_MAX];
+    snprintf(dragme, sizeof dragme, "%s/dragme.txt", root);
+    make_file(dragme);
+    app_refresh(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        a.entries[i].selected = false;
+    }
+    set_cursor(&a, "dragme.txt");
+    assert(app_drag_capture(&a, a.cursor) == 1);
+    char dst[PATH_MAX];
+    snprintf(dst, sizeof dst, "%s/sub", root);
+    app_drop_move(&a, dst);
+    wait_paste(&a);
+    char moved[PATH_MAX];
+    snprintf(moved, sizeof moved, "%s/sub/dragme.txt", root);
+    assert(access(moved, F_OK) == 0);
+    assert(access(dragme, F_OK) != 0);
+    assert(a.clip.mode == CLIP_COPY);
+    assert(unlink(moved) == 0);
+
+    /* self-into-subtree guard: dropping a dir onto itself leaves it intact */
+    char selfd[PATH_MAX];
+    snprintf(selfd, sizeof selfd, "%s/selfd", root);
+    assert(mkdir(selfd, 0700) == 0);
+    char selffile[PATH_MAX];
+    snprintf(selffile, sizeof selffile, "%s/x.txt", selfd);
+    make_file(selffile);
+    app_refresh(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        a.entries[i].selected = false;
+    }
+    set_cursor(&a, "selfd");
+    assert(app_drag_capture(&a, a.cursor) == 1);
+    app_drop_move(&a, selfd);
+    wait_paste(&a);
+    assert(access(selffile, F_OK) == 0);
+    assert(unlink(selffile) == 0);
+    assert(rmdir(selfd) == 0);
+    app_refresh(&a);
+    assert(strcmp(a.cwd, root) == 0);
+
+    app_open_path(&a, sub);
+    assert(strcmp(a.cwd, sub) == 0);
+    app_open_path(&a, root);
+    assert(strcmp(a.cwd, root) == 0);
+
+    /* drag capture from an absolute path (tree-originated), then drop-move */
+    char srcdir[PATH_MAX];
+    snprintf(srcdir, sizeof srcdir, "%s/src", root);
+    assert(mkdir(srcdir, 0700) == 0);
+    char srcfile[PATH_MAX];
+    snprintf(srcfile, sizeof srcfile, "%s/inner.txt", srcdir);
+    make_file(srcfile);
+    char dstdir[PATH_MAX];
+    snprintf(dstdir, sizeof dstdir, "%s/dst", root);
+    assert(mkdir(dstdir, 0700) == 0);
+
+    assert(app_drag_capture_path(&a, srcfile) == 1);
+    assert(strcmp(a.drag.source_dir, srcdir) == 0);
+    assert(strcmp(a.drag.names[0], "inner.txt") == 0);
+    app_drop_move(&a, dstdir);
+    wait_paste(&a);
+    char movedf[PATH_MAX];
+    snprintf(movedf, sizeof movedf, "%s/dst/inner.txt", root);
+    assert(access(movedf, F_OK) == 0);
+    assert(access(srcfile, F_OK) != 0);
+    assert(unlink(movedf) == 0);
+    assert(rmdir(dstdir) == 0);
+    assert(rmdir(srcdir) == 0);
+
     arena_destroy(&arena);
 
     assert(unlink(hidden) == 0);

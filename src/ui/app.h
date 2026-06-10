@@ -55,6 +55,19 @@ typedef struct {
 } Clipboard;
 
 typedef struct {
+    bool active;
+    bool pending;
+    bool collapse_on_release;
+    bool from_tree;
+    char origin_path[PATH_MAX];
+    double press_x, press_y;
+    ptrdiff_t origin;
+    char source_dir[PATH_MAX];
+    char names[MAX_CLIP][256];
+    size_t n;
+} Drag;
+
+typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
     size_t typed_len;
@@ -67,6 +80,7 @@ typedef struct {
     Properties props;
     Clipboard clip;
     PasteJob *paste;
+    Drag drag;
     double mouse_x, mouse_y;
     char status[PATH_MAX];
 
@@ -89,6 +103,7 @@ extern App app;
 
 [[nodiscard]] int app_init(App *a, Arena *per_dir, const char *start);
 void app_enter_dir(App *a, const char *name);
+void app_open_path(App *a, const char *abs_path);
 void app_go_up(App *a);
 void app_go_typed(App *a);
 void app_back(App *a);
@@ -110,6 +125,9 @@ void app_clipboard_set(App *a, ClipMode mode);
 void app_paste(App *a);
 void app_paste_tick(App *a);
 bool app_paste_active(const App *a);
+size_t app_drag_capture(App *a, ptrdiff_t origin);
+size_t app_drag_capture_path(App *a, const char *abs_path);
+void app_drop_move(App *a, const char *dest_dir);
 void app_cancel_typed(App *a);
 void app_typed_backspace(App *a);
 void app_typed_delete(App *a);

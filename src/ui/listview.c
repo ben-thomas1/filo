@@ -121,20 +121,30 @@ void listview_emit(Batch *b, App *app) {
     bool overlay_up = app->menu.open || app->confirm.open;
     ptrdiff_t hover = overlay_up ? -1 : listview_hit(app, app->mouse_x, app->mouse_y);
 
+    float bx = g_layout.x0;
+    float bw = g_layout.viewport_w - bx;
+    if (bw < 0.0f) {
+        bw = 0.0f;
+    }
+
+    r2d_draw_rect(b, bx, g_layout.top, bw, g_layout.viewport_h, COL_ROW_A);
+
     for (size_t i = first; i < last; i++) {
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->scroll_px;
-        r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h,
+        r2d_draw_rect(b, bx, y, bw, g_layout.row_h,
                       (i & 1u) ? COL_ROW_B : COL_ROW_A);
         if (app->entries[i].type == ENTRY_DIR) {
-            r2d_draw_rect(b, 0.0f, y, 4.0f, g_layout.row_h, COL_DIR_BAR);
+            r2d_draw_rect(b, bx, y, 4.0f, g_layout.row_h, COL_DIR_BAR);
         }
         if (app->entries[i].selected) {
-            r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_SELECT);
+            r2d_draw_rect(b, bx, y, bw, g_layout.row_h, COL_SELECT);
         } else if (app->cursor >= 0 && (size_t)app->cursor == i) {
-            r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_CURSOR);
+            r2d_draw_rect(b, bx, y, bw, g_layout.row_h, COL_CURSOR);
         }
         if (hover == (ptrdiff_t)i) {
-            r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_HOVER);
+            bool drop = app->drag.active && app->entries[i].type == ENTRY_DIR;
+            r2d_draw_rect(b, bx, y, bw, g_layout.row_h,
+                          drop ? COL_SELECT : COL_HOVER);
         }
     }
 }
@@ -334,8 +344,8 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
 }
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {
-    (void)mx;
-    if (!app || g_layout.row_h <= 0.0f || my < g_layout.top ||
+    if (!app || g_layout.row_h <= 0.0f || mx < g_layout.x0 ||
+        mx >= g_layout.viewport_w || my < g_layout.top ||
         my >= g_layout.top + g_layout.viewport_h) {
         return -1;
     }

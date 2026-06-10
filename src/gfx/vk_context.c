@@ -1,10 +1,12 @@
 #include "gfx/vk_context.h"
 
+#include "fs/path.h"
 #include "gfx/vk_pipeline.h"
 #include "platform/platform.h"
 #include "ui/app.h"
 #include "ui/listview.h"
 #include "ui/overlay.h"
+#include "ui/tree.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -26,9 +28,10 @@ static void apply_list_layout(VkContext *c) {
     }
     listview_set_layout((ListLayout){
         .row_h = 40.0f,
-        .x_name = 22.0f,
-        .x_size = 760.0f,
-        .x_date = 930.0f,
+        .x0 = (float)TREE_W,
+        .x_name = TREE_W + 22.0f,
+        .x_size = TREE_W + 760.0f,
+        .x_date = TREE_W + 930.0f,
         .top = 112.0f,
         .viewport_w = (float)c->extent.width,
         .viewport_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f,
@@ -151,18 +154,50 @@ static void char_cb(GLFWwindow *window, unsigned int codepoint) {
 }
 
 static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
-    (void)xoffset;
     VkContext *c = glfwGetWindowUserPointer(window);
     apply_list_layout(c);
+
+    double mx = 0.0;
+    double my = 0.0;
+    cursor_pos_framebuffer(window, &mx, &my);
+    ListLayout lay = listview_layout();
+    if (mx < TREE_W && my >= lay.top && my < lay.top + lay.viewport_h) {
+        bool shift = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                     glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+        if (shift) {
+            tree_scroll_x(&tree, yoffset * 72.0);
+        } else {
+            tree_scroll(&tree, yoffset * 72.0);
+            if (xoffset != 0.0) {
+                tree_scroll_x(&tree, xoffset * 72.0);
+            }
+        }
+        app.dirty = true;
+        return;
+    }
+
     if (overlay_scroll(&app, yoffset * 72.0)) {
         return;
     }
     listview_scroll(&app, yoffset * 72.0);
 }
 
+static void drop_at(double mx, double my) {
+    char dest[PATH_MAX];
+    ptrdiff_t over = listview_hit(&app, mx, my);
+    if (tree_target_path(&tree, mx, my, dest)) {
+        app_drop_move(&app, dest);
+    } else if (over >= 0 && app.entries[over].type == ENTRY_DIR) {
+        path_join(dest, app.cwd, app.entries[over].name);
+        app_drop_move(&app, dest);
+    } else if (listview_button_hit(&app, mx, my) == LIST_BUTTON_UP) {
+        path_parent(dest, app.cwd);
+        app_drop_move(&app, dest);
+    }
+}
+
 static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods) {
-    if (action != GLFW_PRESS ||
-        (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT)) {
+    if (button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_RIGHT) {
         return;
     }
 
@@ -173,6 +208,26 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
 
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
+        if (app.drag.active) {
+            drop_at(mx, my);
+        } else if (app.drag.pending && app.drag.from_tree) {
+            tree_toggle_path(&tree, app.drag.origin_path, app.show_hidden);
+        } else if (app.drag.pending && app.drag.collapse_on_release) {
+            listview_click(&app, app.drag.press_x, app.drag.press_y, false, false);
+        }
+        app.drag.active = false;
+        app.drag.pending = false;
+        app.drag.collapse_on_release = false;
+        app.drag.from_tree = false;
+        app.dirty = true;
+        return;
+    }
+
+    if (action != GLFW_PRESS) {
+        return;
+    }
+
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
         if (!app.confirm.open && !app.props.open) {
             overlay_open_menu(&app, mx, my);
@@ -181,6 +236,36 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     if (overlay_active(&app) && overlay_consume_click(&app, mx, my)) {
+        return;
+    }
+
+    ListLayout tlay = listview_layout();
+    if (mx < TREE_W && my >= tlay.top && my < tlay.top + tlay.viewport_h) {
+        char tpath[PATH_MAX];
+        if (!tree_target_path(&tree, mx, my, tpath)) {
+            return;
+        }
+        static double tree_last_time;
+        static double tree_last_y = -1.0;
+        double now = glfwGetTime();
+        double dy = my - tree_last_y;
+        bool dbl = tree_last_y >= 0.0 && now - tree_last_time <= 0.35 &&
+                   (dy < 0.0 ? -dy : dy) < 26.0;
+        if (dbl) {
+            app_open_path(&app, tpath);
+            tree_last_y = -1.0;
+            tree_last_time = 0.0;
+        } else {
+            app.drag.pending = true;
+            app.drag.active = false;
+            app.drag.from_tree = true;
+            app.drag.collapse_on_release = false;
+            snprintf(app.drag.origin_path, sizeof app.drag.origin_path, "%s", tpath);
+            app.drag.press_x = mx;
+            app.drag.press_y = my;
+            tree_last_y = my;
+            tree_last_time = now;
+        }
         return;
     }
 
@@ -217,7 +302,8 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     ptrdiff_t hit = listview_hit(&app, mx, my);
-    listview_click(&app, mx, my, (mods & GLFW_MOD_SHIFT) != 0, (mods & GLFW_MOD_CONTROL) != 0);
+    bool shift = (mods & GLFW_MOD_SHIFT) != 0;
+    bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
 
     static double last_click_time;
     static ptrdiff_t last_click_hit = -1;
@@ -226,9 +312,27 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         listview_activate(&app, (size_t)hit);
         last_click_hit = -1;
         last_click_time = 0.0;
+        return;
+    }
+    last_click_hit = hit;
+    last_click_time = now;
+
+    if (hit < 0) {
+        listview_click(&app, mx, my, shift, ctrl);
+        return;
+    }
+
+    app.drag.pending = true;
+    app.drag.active = false;
+    app.drag.from_tree = false;
+    app.drag.origin = hit;
+    app.drag.press_x = mx;
+    app.drag.press_y = my;
+    if (!shift && !ctrl && app.entries[hit].selected) {
+        app.drag.collapse_on_release = true;  // keep selection for a possible multi-drag
     } else {
-        last_click_hit = hit;
-        last_click_time = now;
+        listview_click(&app, mx, my, shift, ctrl);
+        app.drag.collapse_on_release = false;
     }
 }
 
@@ -240,6 +344,22 @@ static void cursor_pos_cb(GLFWwindow *window, double x, double y) {
     cursor_pos_framebuffer(window, &mx, &my);
     app.mouse_x = mx;
     app.mouse_y = my;
+
+    if (app.drag.pending && !app.drag.active) {
+        double dx = mx - app.drag.press_x;
+        double dy = my - app.drag.press_y;
+        if (dx * dx + dy * dy > 36.0) {  // ~6px threshold
+            size_t n = app.drag.from_tree
+                           ? app_drag_capture_path(&app, app.drag.origin_path)
+                           : app_drag_capture(&app, app.drag.origin);
+            if (n > 0) {
+                app.drag.active = true;
+            } else {
+                app.drag.pending = false;
+            }
+        }
+    }
+
     app.dirty = true;
 }
 
@@ -780,6 +900,7 @@ void render_frame(VkContext *c) {
         app_paste_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {
+            tree_emit(&b, &tree, &app, c->font);
             listview_emit_text(&b, &app, c->font);
             overlay_emit(&b, &app, c->font);
         } else {

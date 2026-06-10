@@ -9,6 +9,7 @@
 
 typedef struct {
     float row_h;
+    float x0;
     float x_name;
     float x_size;
     float x_date;

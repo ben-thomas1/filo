@@ -4,13 +4,17 @@
 #include "gfx/vk_pipeline.h"
 #include "memory.h"
 #include "ui/app.h"
+#include "ui/tree.h"
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int main(int argc, char **argv) {
-    const char *path = argc > 1 ? argv[1] : ".";
+    const char *home = getenv("HOME");
+    bool have_home = home && home[0] != '\0';
+    const char *path = argc > 1 ? argv[1] : (have_home ? home : ".");
     Arena arena = arena_create(PER_DIR_BYTES);
 
     if (app_init(&app, &arena, path) != 0) {
@@ -18,6 +22,8 @@ int main(int argc, char **argv) {
         arena_destroy(&arena);
         return 1;
     }
+
+    tree_init(&tree, have_home ? home : "/");
 
     VkContext vk;
     if (vk_context_init(&vk, 1024, 768, "filo") != 0) {
@@ -68,6 +74,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    tree_free(&tree);
     vk_pipeline_destroy(&pipeline, &vk);
     vk_context_destroy(&vk);
     arena_destroy(&arena);

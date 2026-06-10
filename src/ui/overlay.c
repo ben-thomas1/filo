@@ -453,6 +453,22 @@ static void emit_props(Batch *b, App *app, const Font *font) {
     }
 }
 
+static void emit_drag_ghost(Batch *b, App *app, const Font *font) {
+    char label[256];
+    if (app->drag.n == 1) {
+        snprintf(label, sizeof label, "%s", app->drag.names[0]);
+    } else {
+        snprintf(label, sizeof label, "%zu items", app->drag.n);
+    }
+
+    float pad = 8.0f;
+    Rect box = { (float)app->mouse_x + 14.0f, (float)app->mouse_y + 14.0f,
+                 text_measure(font, label) + 2.0f * pad, (float)font->px + 2.0f * pad };
+    emit_panel(b, box, COL_PANEL_BG, COL_PANEL_BORDER);
+    float baseline = box.y + (box.h - font->px) * 0.5f + font->ascent;
+    text_draw(b, font, box.x + pad, baseline, label, COL_TEXT);
+}
+
 void overlay_emit(Batch *b, App *app, const Font *font) {
     if (!b || !app || !font) {
         return;
@@ -470,5 +486,8 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
     }
     if (app->props.open) {
         emit_props(b, app, font);
+    }
+    if (app->drag.active) {
+        emit_drag_ghost(b, app, font);
     }
 }
