@@ -317,6 +317,28 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
             "Buttons: Back Fwd Up Home Refresh Hidden   Keys: ^F filter  / path  1/2/3 sort";
         uint32_t col = app->status[0] ? COL_ERROR : COL_DIM;
         text_draw(b, font, 12.0f, status_base, status, col);
+
+        size_t selected = 0;
+        off_t sel_bytes = 0;
+        for (size_t i = 0; i < app->n_entries; i++) {
+            if (app->entries[i].selected) {
+                selected++;
+                sel_bytes += app->entries[i].size;
+            }
+        }
+
+        char summary[64];
+        if (selected > 0) {
+            char size[32];
+            fmt_size(size, sel_bytes);
+            snprintf(summary, sizeof summary, "%zu of %zu selected - %s", selected,
+                     app->n_entries, size);
+        } else {
+            snprintf(summary, sizeof summary, "%zu item%s", app->n_entries,
+                     app->n_entries == 1 ? "" : "s");
+        }
+        float sw = text_measure(font, summary);
+        text_draw(b, font, g_layout.viewport_w - sw - 12.0f, status_base, summary, COL_DIM);
     }
 }
 
