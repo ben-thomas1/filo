@@ -32,6 +32,7 @@ static int app_set_cwd(App *a, const char *path) {
     copy_path(a->cwd, real);
     copy_path(a->typed, real);
     a->typed_len = strlen(a->typed);
+    a->typed_caret = a->typed_len;
     a->scroll_px = 0;
     a->cursor = a->n_entries > 0 ? 0 : -1;
     a->status[0] = '\0';
@@ -119,6 +120,8 @@ static void app_commit_name(App *a) {
         char from[PATH_MAX];
         path_join(from, a->cwd, a->rename_from);
         rc = fs_rename(from, target);
+    } else if (a->input_mode == INPUT_NEWFILE) {
+        rc = fs_touch(target);
     } else {
         rc = fs_mkdir(target);
     }
@@ -138,7 +141,8 @@ void app_go_typed(App *a) {
         return;
     }
 
-    if (a->input_mode == INPUT_RENAME || a->input_mode == INPUT_MKDIR) {
+    if (a->input_mode == INPUT_RENAME || a->input_mode == INPUT_MKDIR ||
+        a->input_mode == INPUT_NEWFILE) {
         app_commit_name(a);
         return;
     }
@@ -239,6 +243,7 @@ void app_begin_typed(App *a, const char *prefix) {
         copy_path(a->typed, a->cwd);
     }
     a->typed_len = strlen(a->typed);
+    a->typed_caret = a->typed_len;
     a->dirty = true;
 }
 
@@ -251,6 +256,7 @@ void app_begin_rename(App *a) {
     copy_path(a->rename_from, name);
     copy_path(a->typed, name);
     a->typed_len = strlen(a->typed);
+    a->typed_caret = a->typed_len;
     a->typing = true;
     a->input_mode = INPUT_RENAME;
     a->status[0] = '\0';
@@ -264,8 +270,23 @@ void app_begin_mkdir(App *a) {
 
     a->typed[0] = '\0';
     a->typed_len = 0;
+    a->typed_caret = 0;
     a->typing = true;
     a->input_mode = INPUT_MKDIR;
+    a->status[0] = '\0';
+    a->dirty = true;
+}
+
+void app_begin_newfile(App *a) {
+    if (!a) {
+        return;
+    }
+
+    a->typed[0] = '\0';
+    a->typed_len = 0;
+    a->typed_caret = 0;
+    a->typing = true;
+    a->input_mode = INPUT_NEWFILE;
     a->status[0] = '\0';
     a->dirty = true;
 }
@@ -317,15 +338,66 @@ void app_cancel_typed(App *a) {
     a->input_mode = INPUT_NONE;
     copy_path(a->typed, a->cwd);
     a->typed_len = strlen(a->typed);
+    a->typed_caret = a->typed_len;
     a->dirty = true;
 }
 
 void app_typed_backspace(App *a) {
-    if (!a || !a->typing || a->typed_len == 0) {
+    if (!a || !a->typing || a->typed_caret == 0) {
         return;
     }
 
-    a->typed[--a->typed_len] = '\0';
+    memmove(a->typed + a->typed_caret - 1, a->typed + a->typed_caret,
+            a->typed_len - a->typed_caret);
+    a->typed_len--;
+    a->typed_caret--;
+    a->typed[a->typed_len] = '\0';
+    a->dirty = true;
+}
+
+void app_typed_delete(App *a) {
+    if (!a || !a->typing || a->typed_caret >= a->typed_len) {
+        return;
+    }
+
+    memmove(a->typed + a->typed_caret, a->typed + a->typed_caret + 1,
+            a->typed_len - a->typed_caret - 1);
+    a->typed_len--;
+    a->typed[a->typed_len] = '\0';
+    a->dirty = true;
+}
+
+void app_typed_move(App *a, ptrdiff_t delta) {
+    if (!a || !a->typing) {
+        return;
+    }
+
+    ptrdiff_t c = (ptrdiff_t)a->typed_caret + delta;
+    if (c < 0) {
+        c = 0;
+    }
+    if (c > (ptrdiff_t)a->typed_len) {
+        c = (ptrdiff_t)a->typed_len;
+    }
+    a->typed_caret = (size_t)c;
+    a->dirty = true;
+}
+
+void app_typed_home(App *a) {
+    if (!a || !a->typing) {
+        return;
+    }
+
+    a->typed_caret = 0;
+    a->dirty = true;
+}
+
+void app_typed_end(App *a) {
+    if (!a || !a->typing) {
+        return;
+    }
+
+    a->typed_caret = a->typed_len;
     a->dirty = true;
 }
 
@@ -335,7 +407,11 @@ void app_typed_codepoint(App *a, unsigned int codepoint) {
         return;
     }
 
-    a->typed[a->typed_len++] = (char)codepoint;
+    memmove(a->typed + a->typed_caret + 1, a->typed + a->typed_caret,
+            a->typed_len - a->typed_caret);
+    a->typed[a->typed_caret] = (char)codepoint;
+    a->typed_len++;
+    a->typed_caret++;
     a->typed[a->typed_len] = '\0';
     a->dirty = true;
 }

@@ -21,6 +21,7 @@ enum {
     COL_SHADE = 0x99000000u,
     COL_MENU_BG = 0xff2e2e2eu,
     COL_MENU_BORDER = 0xff121212u,
+    COL_HOVER = 0x22ffffffu,
     COL_PANEL_BG = 0xff262626u,
     COL_PANEL_BORDER = 0xff121212u,
     COL_BTN = 0xff3a3a3au,
@@ -35,12 +36,15 @@ typedef enum {
     MI_RENAME,
     MI_DELETE,
     MI_NEW_FOLDER,
+    MI_NEW_FILE,
 } MenuAction;
 
 typedef struct {
     MenuAction action;
     const char *label;
 } MenuRow;
+
+#define MENU_MAX_ROWS 4
 
 typedef struct {
     float x, y, w, h;
@@ -50,13 +54,14 @@ static bool in_rect(Rect r, double x, double y) {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
-static size_t menu_rows(const App *app, MenuRow rows[3]) {
+static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     size_t n = 0;
     if (app->menu.has_target) {
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
         rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
     }
     rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
+    rows[n++] = (MenuRow){ MI_NEW_FILE, "New File" };
     return n;
 }
 
@@ -176,7 +181,7 @@ static bool consume_dialog_click(App *app, double mx, double my) {
 }
 
 static bool consume_menu_click(App *app, double mx, double my) {
-    MenuRow rows[3];
+    MenuRow rows[MENU_MAX_ROWS];
     size_t n = menu_rows(app, rows);
     Rect box = menu_rect(app, n);
 
@@ -205,6 +210,10 @@ static bool consume_menu_click(App *app, double mx, double my) {
     case MI_NEW_FOLDER:
         overlay_close(app);
         app_begin_mkdir(app);
+        break;
+    case MI_NEW_FILE:
+        overlay_close(app);
+        app_begin_newfile(app);
         break;
     }
     return true;
@@ -235,21 +244,27 @@ static void emit_label(Batch *b, const Font *font, Rect r, const char *s,
 }
 
 static void emit_button(Batch *b, const Font *font, Rect r, const char *label,
-                        uint32_t bg) {
+                        uint32_t bg, bool hover) {
     r2d_draw_rect(b, r.x, r.y, r.w, r.h, bg);
+    if (hover) {
+        r2d_draw_rect(b, r.x, r.y, r.w, r.h, COL_HOVER);
+    }
     float tw = text_measure(font, label);
     float baseline = r.y + (r.h - font->px) * 0.5f + font->ascent;
     text_draw(b, font, r.x + (r.w - tw) * 0.5f, baseline, label, COL_TEXT);
 }
 
 static void emit_menu(Batch *b, App *app, const Font *font) {
-    MenuRow rows[3];
+    MenuRow rows[MENU_MAX_ROWS];
     size_t n = menu_rows(app, rows);
     Rect box = menu_rect(app, n);
     emit_panel(b, box, COL_MENU_BG, COL_MENU_BORDER);
 
     for (size_t i = 0; i < n; i++) {
         Rect row = { box.x, box.y + (float)i * MENU_ROW_H, box.w, MENU_ROW_H };
+        if (in_rect(row, app->mouse_x, app->mouse_y)) {
+            r2d_draw_rect(b, row.x, row.y, row.w, row.h, COL_HOVER);
+        }
         emit_label(b, font, row, rows[i].label, COL_TEXT, 14.0f);
     }
 }
@@ -267,8 +282,10 @@ static void emit_confirm(Batch *b, App *app, const Font *font) {
     Rect del;
     Rect cancel;
     dialog_buttons(dlg, &del, &cancel);
-    emit_button(b, font, del, "Delete", COL_BTN_DANGER);
-    emit_button(b, font, cancel, "Cancel", COL_BTN);
+    bool del_hot = in_rect(del, app->mouse_x, app->mouse_y);
+    bool cancel_hot = in_rect(cancel, app->mouse_x, app->mouse_y);
+    emit_button(b, font, del, "Delete", COL_BTN_DANGER, del_hot);
+    emit_button(b, font, cancel, "Cancel", COL_BTN, cancel_hot);
 }
 
 static void emit_name_box(Batch *b, App *app, const Font *font) {
@@ -278,7 +295,9 @@ static void emit_name_box(Batch *b, App *app, const Font *font) {
     Rect box = name_rect();
     emit_panel(b, box, COL_PANEL_BG, COL_PANEL_BORDER);
 
-    const char *title = app->input_mode == INPUT_RENAME ? "Rename to:" : "New folder name:";
+    const char *title = app->input_mode == INPUT_RENAME ? "Rename to:"
+                        : app->input_mode == INPUT_NEWFILE ? "New file name:"
+                        : "New folder name:";
     Rect title_r = { box.x, box.y + 12.0f, box.w, (float)font->px + 4.0f };
     emit_label(b, font, title_r, title, COL_DIM, DLG_PAD);
 
@@ -286,9 +305,12 @@ static void emit_name_box(Batch *b, App *app, const Font *font) {
                    box.w - 2.0f * DLG_PAD, DLG_BTN_H };
     r2d_draw_rect(b, field.x, field.y, field.w, field.h, COL_INPUT);
     float baseline = field.y + (field.h - font->px) * 0.5f + font->ascent;
-    float tw = text_measure(font, app->typed);
     text_draw(b, font, field.x + 8.0f, baseline, app->typed, COL_TEXT);
-    r2d_draw_rect(b, field.x + 8.0f + tw + 1.0f, field.y + 6.0f, 2.0f,
+    char head[PATH_MAX];
+    memcpy(head, app->typed, app->typed_caret);
+    head[app->typed_caret] = '\0';
+    float cx = text_measure(font, head);
+    r2d_draw_rect(b, field.x + 8.0f + cx + 1.0f, field.y + 6.0f, 2.0f,
                   field.h - 12.0f, COL_CARET);
 }
 

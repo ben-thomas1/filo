@@ -77,6 +77,16 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
             app_go_typed(&app);
         } else if (key == GLFW_KEY_BACKSPACE) {
             app_typed_backspace(&app);
+        } else if (key == GLFW_KEY_DELETE) {
+            app_typed_delete(&app);
+        } else if (key == GLFW_KEY_LEFT) {
+            app_typed_move(&app, -1);
+        } else if (key == GLFW_KEY_RIGHT) {
+            app_typed_move(&app, 1);
+        } else if (key == GLFW_KEY_HOME) {
+            app_typed_home(&app);
+        } else if (key == GLFW_KEY_END) {
+            app_typed_end(&app);
         }
         return;
     }
@@ -190,6 +200,11 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         return;
     }
 
+    if (listview_path_hit(&app, mx, my)) {
+        app_begin_typed(&app, NULL);
+        return;
+    }
+
     ptrdiff_t hit = listview_hit(&app, mx, my);
     listview_click(&app, mx, my, (mods & GLFW_MOD_SHIFT) != 0, (mods & GLFW_MOD_CONTROL) != 0);
 
@@ -204,6 +219,17 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         last_click_hit = hit;
         last_click_time = now;
     }
+}
+
+static void cursor_pos_cb(GLFWwindow *window, double x, double y) {
+    (void)x;
+    (void)y;
+    double mx = 0.0;
+    double my = 0.0;
+    cursor_pos_framebuffer(window, &mx, &my);
+    app.mouse_x = mx;
+    app.mouse_y = my;
+    app.dirty = true;
 }
 
 static bool vk_ok(VkResult r, const char *what) {
@@ -670,6 +696,7 @@ int vk_context_init(VkContext *c, int w, int h, const char *title) {
     glfwSetCharCallback(c->window, char_cb);
     glfwSetScrollCallback(c->window, scroll_cb);
     glfwSetMouseButtonCallback(c->window, mouse_button_cb);
+    glfwSetCursorPosCallback(c->window, cursor_pos_cb);
 
     if (create_instance(c) != 0 ||
         !vk_ok(glfwCreateWindowSurface(c->instance, c->window, NULL, &c->surface),

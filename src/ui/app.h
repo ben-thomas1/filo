@@ -13,6 +13,7 @@ typedef enum {
     INPUT_PATH,
     INPUT_RENAME,
     INPUT_MKDIR,
+    INPUT_NEWFILE,
 } InputMode;
 
 typedef struct {
@@ -31,11 +32,13 @@ typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
     size_t typed_len;
+    size_t typed_caret;
     bool typing;
     InputMode input_mode;
     char rename_from[PATH_MAX];
     ContextMenu menu;
     ConfirmDialog confirm;
+    double mouse_x, mouse_y;
     char status[PATH_MAX];
 
     char history[MAX_HISTORY][PATH_MAX];
@@ -68,9 +71,14 @@ void app_home(App *a);
 void app_begin_typed(App *a, const char *prefix);
 void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);
+void app_begin_newfile(App *a);
 void app_delete_targets(App *a);
 void app_cancel_typed(App *a);
 void app_typed_backspace(App *a);
+void app_typed_delete(App *a);
+void app_typed_move(App *a, ptrdiff_t delta);
+void app_typed_home(App *a);
+void app_typed_end(App *a);
 void app_typed_codepoint(App *a, unsigned int codepoint);
 void app_set_status(App *a, const char *fmt, ...);
 [[nodiscard]] int app_open_file(const App *a, const char *name);

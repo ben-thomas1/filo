@@ -100,6 +100,22 @@ int main(void) {
     app_typed_backspace(&a);
     assert(strcmp(a.typed, "a/") == 0);
 
+    app_typed_move(&a, -1);
+    app_typed_codepoint(&a, 'X');
+    assert(strcmp(a.typed, "aX/") == 0);
+    assert(a.typed_caret == 2);
+    app_typed_home(&a);
+    app_typed_delete(&a);
+    assert(strcmp(a.typed, "X/") == 0);
+    assert(a.typed_caret == 0);
+    app_typed_move(&a, -5);
+    assert(a.typed_caret == 0);
+    app_typed_end(&a);
+    app_typed_codepoint(&a, 'y');
+    assert(strcmp(a.typed, "X/y") == 0);
+    app_cancel_typed(&a);
+    assert(!a.typing);
+
     app_back(&a);
     app_toggle_hidden(&a);
     assert(a.show_hidden);
@@ -150,6 +166,15 @@ int main(void) {
     assert(has_name(&a, "rnd"));
     assert(!has_name(&a, "new"));
 
+    app_begin_newfile(&a);
+    assert(a.input_mode == INPUT_NEWFILE);
+    app_typed_codepoint(&a, 'f');
+    app_typed_codepoint(&a, '.');
+    app_typed_codepoint(&a, 't');
+    app_go_typed(&a);
+    assert(!a.typing);
+    assert(has_name(&a, "f.t"));
+
     for (size_t i = 0; i < a.n_entries; i++) {
         if (strcmp(a.entries[i].name, "rnd") == 0) {
             a.menu.target = (ptrdiff_t)i;
@@ -157,6 +182,15 @@ int main(void) {
     }
     app_delete_targets(&a);
     assert(!has_name(&a, "rnd"));
+
+    for (size_t i = 0; i < a.n_entries; i++) {
+        if (strcmp(a.entries[i].name, "f.t") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+        a.entries[i].selected = false;
+    }
+    app_delete_targets(&a);
+    assert(!has_name(&a, "f.t"));
 
     arena_destroy(&arena);
 

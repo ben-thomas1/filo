@@ -33,6 +33,7 @@ ListLayout listview_layout(void);
 void listview_emit(Batch *b, App *app);
 void listview_emit_text(Batch *b, App *app, const Font *font);
 ListButton listview_button_hit(const App *app, double mx, double my);
+bool listview_path_hit(const App *app, double mx, double my);
 ptrdiff_t listview_hit(const App *app, double mx, double my);
 void listview_scroll(App *app, double dy_px);
 void listview_move_cursor(App *app, ptrdiff_t delta);

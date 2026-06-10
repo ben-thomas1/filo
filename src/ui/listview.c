@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #include <time.h>
 
 enum {
@@ -20,6 +21,7 @@ enum {
     COL_DIR_TEXT = 0xffa8e6c1u,
     COL_DIM = 0xff9a9a9au,
     COL_ERROR = 0xffb7a0ffu,
+    COL_HOVER = 0x22ffffffu,
 };
 
 typedef struct {
@@ -116,6 +118,9 @@ void listview_emit(Batch *b, App *app) {
     size_t visible = (size_t)(g_layout.viewport_h / g_layout.row_h) + 2;
     size_t last = min_size(first + visible, app->n_entries);
 
+    bool overlay_up = app->menu.open || app->confirm.open;
+    ptrdiff_t hover = overlay_up ? -1 : listview_hit(app, app->mouse_x, app->mouse_y);
+
     for (size_t i = first; i < last; i++) {
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->scroll_px;
         r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h,
@@ -127,6 +132,9 @@ void listview_emit(Batch *b, App *app) {
             r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_SELECT);
         } else if (app->cursor >= 0 && (size_t)app->cursor == i) {
             r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_CURSOR);
+        }
+        if (hover == (ptrdiff_t)i) {
+            r2d_draw_rect(b, 0.0f, y, g_layout.viewport_w, g_layout.row_h, COL_HOVER);
         }
     }
 }
@@ -203,6 +211,12 @@ ListButton listview_button_hit(const App *app, double mx, double my) {
     return LIST_BUTTON_NONE;
 }
 
+bool listview_path_hit(const App *app, double mx, double my) {
+    (void)app;
+    return my >= PATH_Y && my < PATH_Y + PATH_H &&
+           mx >= 8.0 && mx < g_layout.viewport_w - 8.0;
+}
+
 static void emit_button(Batch *b, const Font *font, const ToolbarButton *button,
                         const App *app) {
     bool enabled = button_enabled(app, button->action);
@@ -210,6 +224,14 @@ static void emit_button(Batch *b, const Font *font, const ToolbarButton *button,
     uint32_t bg = enabled ? (active ? COL_BUTTON_ACTIVE : COL_BUTTON) : COL_BUTTON_DISABLED;
     uint32_t fg = enabled ? COL_TEXT : COL_DIM;
     r2d_draw_rect(b, button->x, TOOLBAR_Y, button->w, TOOLBAR_H, bg);
+
+    bool overlay_up = app->menu.open || app->confirm.open;
+    bool hover = !overlay_up && enabled &&
+                 app->mouse_x >= button->x && app->mouse_x < button->x + button->w &&
+                 app->mouse_y >= TOOLBAR_Y && app->mouse_y < TOOLBAR_Y + TOOLBAR_H;
+    if (hover) {
+        r2d_draw_rect(b, button->x, TOOLBAR_Y, button->w, TOOLBAR_H, COL_HOVER);
+    }
 
     if (font) {
         float text_w = text_measure(font, button->label);
@@ -240,8 +262,22 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
     if (path_input) {
         r2d_draw_rect(b, 8.0f, PATH_Y, g_layout.viewport_w - 16.0f,
                       PATH_H, COL_INPUT);
+    } else {
+        bool overlay_up = app->menu.open || app->confirm.open;
+        if (!overlay_up && listview_path_hit(app, app->mouse_x, app->mouse_y)) {
+            r2d_draw_rect(b, 8.0f, PATH_Y, g_layout.viewport_w - 16.0f,
+                          PATH_H, COL_HOVER);
+        }
     }
     text_draw(b, font, 14.0f, header_base, path, COL_TEXT);
+    if (path_input) {
+        char head[PATH_MAX];
+        memcpy(head, path, app->typed_caret);
+        head[app->typed_caret] = '\0';
+        float cx = text_measure(font, head);
+        r2d_draw_rect(b, 14.0f + cx + 1.0f, PATH_Y + 6.0f, 2.0f, PATH_H - 12.0f,
+                      COL_TEXT);
+    }
 
     const char *status = app->status[0] ? app->status :
         "Buttons: Back Fwd Up Home Refresh Hidden   Keys: / path  1/2/3 sort";

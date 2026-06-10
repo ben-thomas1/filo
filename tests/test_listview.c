@@ -78,6 +78,11 @@ int main(void) {
     assert(listview_button_hit(&a, 560.0, 30.0) == LIST_BUTTON_HIDDEN);
     assert(listview_button_hit(&a, 560.0, 60.0) == LIST_BUTTON_NONE);
 
+    assert(listview_path_hit(&a, 100.0, 70.0));
+    assert(!listview_path_hit(&a, 100.0, 40.0));
+    assert(!listview_path_hit(&a, 100.0, 110.0));
+    assert(!listview_path_hit(&a, 295.0, 70.0));
+
     assert(listview_hit(&a, 1.0, 4.0) == -1);
     assert(listview_hit(&a, 1.0, 5.0) == 0);
     assert(listview_hit(&a, 1.0, 14.9) == 0);

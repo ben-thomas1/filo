@@ -63,12 +63,22 @@ int main(void) {
     assert(fs_remove_recursive(b_dir) == 0);
     assert(!exists(b_dir));
 
+    /* fs_touch creates an empty file; fails if it exists */
+    char touched[PATH_MAX];
+    path_join(touched, root, "t.txt");
+    assert(fs_touch(touched) == 0);
+    assert(exists(touched));
+    assert(!is_dir(touched));
+    assert(fs_touch(touched) == -1);
+
     /* fs_remove_recursive on a single file */
     char lone[PATH_MAX];
     path_join(lone, root, "lone.txt");
     make_file(lone);
     assert(fs_remove_recursive(lone) == 0);
     assert(!exists(lone));
+
+    assert(fs_remove_recursive(touched) == 0);
 
     /* error path: missing target sets errno */
     char missing[PATH_MAX];

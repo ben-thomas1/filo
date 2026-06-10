@@ -3,6 +3,7 @@
 #include "fs/path.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +12,14 @@
 
 int fs_mkdir(const char *path) {
     return mkdir(path, 0777);
+}
+
+int fs_touch(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) {
+        return -1;
+    }
+    return close(fd);
 }
 
 int fs_rename(const char *old_path, const char *new_path) {
