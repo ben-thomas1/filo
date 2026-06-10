@@ -38,6 +38,7 @@ static const ToolbarButton BUTTONS[] = {
     { LIST_BUTTON_HOME, 278.0f, 100.0f, "Home" },
     { LIST_BUTTON_REFRESH, 386.0f, 128.0f, "Refresh" },
     { LIST_BUTTON_HIDDEN, 522.0f, 118.0f, "Hidden" },
+    { LIST_BUTTON_SEARCH, 650.0f, 110.0f, "Search" },
 };
 
 enum {
@@ -198,13 +199,23 @@ static bool button_enabled(const App *app, ListButton action) {
     case LIST_BUTTON_HOME:
     case LIST_BUTTON_REFRESH:
     case LIST_BUTTON_HIDDEN:
+    case LIST_BUTTON_SEARCH:
         return true;
     }
     return false;
 }
 
 static bool button_active(const App *app, ListButton action) {
-    return app && action == LIST_BUTTON_HIDDEN && app->show_hidden;
+    if (!app) {
+        return false;
+    }
+    if (action == LIST_BUTTON_HIDDEN) {
+        return app->show_hidden;
+    }
+    if (action == LIST_BUTTON_SEARCH) {
+        return app->filtering;
+    }
+    return false;
 }
 
 ListButton listview_button_hit(const App *app, double mx, double my) {
