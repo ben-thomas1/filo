@@ -161,15 +161,14 @@ static void build_confirm_message(const App *app, char out[PATH_MAX]) {
         }
     }
 
+    (void)has_dir;
     if (sel > 0) {
-        snprintf(out, PATH_MAX, "Delete %zu item%s?%s", sel, sel == 1 ? "" : "s",
-                 has_dir ? " Folders include all contents." : "");
+        snprintf(out, PATH_MAX, "Move %zu item%s to Trash?", sel, sel == 1 ? "" : "s");
     } else if (app->menu.target >= 0 && (size_t)app->menu.target < app->n_entries) {
         const Entry *e = &app->entries[app->menu.target];
-        snprintf(out, PATH_MAX, "Delete '%s'?%s", e->name,
-                 e->type == ENTRY_DIR ? " Folder includes all contents." : "");
+        snprintf(out, PATH_MAX, "Move '%s' to Trash?", e->name);
     } else {
-        snprintf(out, PATH_MAX, "Delete?");
+        snprintf(out, PATH_MAX, "Move to Trash?");
     }
 }
 

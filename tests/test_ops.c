@@ -142,6 +142,17 @@ int main(void) {
     assert(unlink(base) == 0);
     assert(unlink(u1) == 0);
 
+    /* fs_mkdirs creates nested paths and is idempotent */
+    char nested[PATH_MAX];
+    path_join(nested, root, "x/y/z");
+    assert(fs_mkdirs(nested) == 0);
+    assert(is_dir(nested));
+    assert(fs_mkdirs(nested) == 0);
+    assert(fs_remove_recursive(nested) == 0);
+    char xdir[PATH_MAX];
+    path_join(xdir, root, "x");
+    assert(fs_remove_recursive(xdir) == 0);
+
     assert(rmdir(root) == 0);
     return 0;
 }

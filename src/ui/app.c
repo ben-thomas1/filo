@@ -20,6 +20,8 @@ App app;
 
 static Arena *g_arena;
 
+static void undo_push(App *a, const UndoMove *moves, size_t n);
+
 static void copy_path(char out[PATH_MAX], const char *in) {
     snprintf(out, PATH_MAX, "%s", in);
 }
@@ -209,6 +211,12 @@ static void app_commit_name(App *a) {
         char from[PATH_MAX];
         path_join(from, a->cwd, a->rename_from);
         rc = fs_rename(from, target);
+        if (rc == 0) {
+            UndoMove m;
+            snprintf(m.from, PATH_MAX, "%s", from);
+            snprintf(m.to, PATH_MAX, "%s", target);
+            undo_push(a, &m, 1);
+        }
     } else if (a->input_mode == INPUT_NEWFILE) {
         rc = fs_touch(target);
     } else {
@@ -422,8 +430,111 @@ void app_begin_newfile(App *a) {
     a->dirty = true;
 }
 
+static void resolve_trash_dir(char out[PATH_MAX]) {
+    const char *o = getenv("FILO_TRASH_DIR");
+    if (o && o[0]) {
+        snprintf(out, PATH_MAX, "%s", o);
+        return;
+    }
+    const char *xdg = getenv("XDG_DATA_HOME");
+    if (xdg && xdg[0]) {
+        snprintf(out, PATH_MAX, "%s/filo/trash", xdg);
+        return;
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        snprintf(out, PATH_MAX, "%s/.local/share/filo/trash", home);
+        return;
+    }
+    snprintf(out, PATH_MAX, "/tmp/filo-trash");
+}
+
+static void undo_push(App *a, const UndoMove *moves, size_t n) {
+    if (!a || n == 0) {
+        return;
+    }
+    UndoMove *copy = malloc(n * sizeof *copy);
+    if (!copy) {
+        return;
+    }
+    memcpy(copy, moves, n * sizeof *copy);
+
+    if (a->undo_n == MAX_UNDO) {
+        free(a->undo[0].moves);
+        memmove(&a->undo[0], &a->undo[1], (MAX_UNDO - 1) * sizeof(UndoOp));
+        a->undo_n--;
+    }
+    a->undo[a->undo_n].moves = copy;
+    a->undo[a->undo_n].n = n;
+    a->undo_n++;
+}
+
+bool app_can_undo(const App *a) {
+    return a && a->undo_n > 0;
+}
+
+void app_undo(App *a) {
+    if (!a || a->undo_n == 0) {
+        app_set_status(a, "Nothing to undo");
+        return;
+    }
+
+    UndoOp op = a->undo[--a->undo_n];
+    char err[PATH_MAX] = { 0 };
+
+    for (size_t i = 0; i < op.n; i++) {
+        const char *from = op.moves[i].from;  // original location
+        const char *to = op.moves[i].to;      // where the op put it
+
+        char dest[PATH_MAX];
+        struct stat st;
+        if (lstat(from, &st) == 0) {
+            char parent[PATH_MAX];
+            path_parent(parent, from);
+            fs_unique_path(parent, path_basename(from), dest);
+        } else {
+            snprintf(dest, sizeof dest, "%s", from);
+        }
+
+        if (fs_move(to, dest) != 0 && err[0] == '\0') {
+            snprintf(err, sizeof err, "%s", strerror(errno));
+        }
+    }
+
+    free(op.moves);
+    app_refresh(a);
+    tree_refresh(&tree, a->show_hidden);
+    if (err[0]) {
+        app_set_status(a, "Undo: %s", err);
+    } else {
+        app_set_status(a, "Undid %zu item%s", op.n, op.n == 1 ? "" : "s");
+    }
+}
+
+static void trash_one(App *a, const char *trash, const char *name, UndoMove *moves,
+                      size_t *nm, char err[PATH_MAX]) {
+    char from[PATH_MAX];
+    char dst[PATH_MAX];
+    path_join(from, a->cwd, name);
+    fs_unique_path(trash, name, dst);
+    if (fs_move(from, dst) == 0) {
+        snprintf(moves[*nm].from, PATH_MAX, "%s", from);
+        snprintf(moves[*nm].to, PATH_MAX, "%s", dst);
+        (*nm)++;
+    } else if (err[0] == '\0') {
+        snprintf(err, PATH_MAX, "%s: %s", name, strerror(errno));
+    }
+}
+
 void app_delete_targets(App *a) {
     if (!a) {
+        return;
+    }
+
+    char trash[PATH_MAX];
+    resolve_trash_dir(trash);
+    if (fs_mkdirs(trash) != 0) {
+        app_set_status(a, "trash: %s", strerror(errno));
         return;
     }
 
@@ -432,31 +543,34 @@ void app_delete_targets(App *a) {
         selected += a->entries[i].selected ? 1u : 0u;
     }
 
+    size_t cap = selected > 0 ? selected : 1;
+    UndoMove *moves = malloc(cap * sizeof *moves);
+    if (!moves) {
+        app_set_status(a, "Out of memory");
+        return;
+    }
+
+    size_t nm = 0;
     char err[PATH_MAX] = { 0 };
     if (selected > 0) {
         for (size_t i = 0; i < a->n_entries; i++) {
-            if (!a->entries[i].selected) {
-                continue;
-            }
-            char p[PATH_MAX];
-            path_join(p, a->cwd, a->entries[i].name);
-            if (fs_remove_recursive(p) != 0) {
-                snprintf(err, sizeof err, "%s: %s", a->entries[i].name, strerror(errno));
-                break;
+            if (a->entries[i].selected) {
+                trash_one(a, trash, a->entries[i].name, moves, &nm, err);
             }
         }
     } else if (a->menu.target >= 0 && (size_t)a->menu.target < a->n_entries) {
-        const char *name = a->entries[a->menu.target].name;
-        char p[PATH_MAX];
-        path_join(p, a->cwd, name);
-        if (fs_remove_recursive(p) != 0) {
-            snprintf(err, sizeof err, "%s: %s", name, strerror(errno));
-        }
+        trash_one(a, trash, a->entries[a->menu.target].name, moves, &nm, err);
     }
 
+    undo_push(a, moves, nm);
+    free(moves);
+
     app_refresh(a);
+    tree_refresh(&tree, a->show_hidden);
     if (err[0]) {
         app_set_status(a, "%s", err);
+    } else {
+        app_set_status(a, "Moved %zu item%s to Trash", nm, nm == 1 ? "" : "s");
     }
 }
 
@@ -663,6 +777,7 @@ struct PasteJob {
     char source_dir[PATH_MAX];
     char dest_dir[PATH_MAX];
     char names[MAX_CLIP][256];
+    char dest_names[MAX_CLIP][256];  // unique dest basename per moved item (cut only)
 };
 
 static void paste_unref(PasteJob *j) {
@@ -710,9 +825,13 @@ static void *paste_thread(void *arg) {
         fs_unique_path(j->dest_dir, j->names[i], dst);
 
         int rc = j->mode == CLIP_COPY ? fs_copy_recursive(src, dst) : fs_move(src, dst);
-        if (rc != 0 && atomic_load(&j->err_no) == 0) {
-            snprintf(j->err_name, sizeof j->err_name, "%s", j->names[i]);
-            atomic_store(&j->err_no, errno);
+        if (rc != 0) {
+            if (atomic_load(&j->err_no) == 0) {
+                snprintf(j->err_name, sizeof j->err_name, "%s", j->names[i]);
+                atomic_store(&j->err_no, errno);
+            }
+        } else if (j->mode == CLIP_CUT) {
+            snprintf(j->dest_names[i], 256, "%s", path_basename(dst));
         }
         atomic_fetch_add(&j->done_count, 1);
     }
@@ -790,6 +909,23 @@ void app_paste_tick(App *a) {
     char err_name[256];
     snprintf(err_name, sizeof err_name, "%s", j->err_name);
     size_t n = j->n;
+
+    if (mode == CLIP_CUT) {
+        UndoMove *mv = malloc(j->n * sizeof *mv);
+        if (mv) {
+            size_t mn = 0;
+            for (size_t i = 0; i < j->n; i++) {
+                if (j->dest_names[i][0] == '\0') {
+                    continue;  // skipped, copied, or failed
+                }
+                path_join(mv[mn].from, j->source_dir, j->names[i]);
+                path_join(mv[mn].to, j->dest_dir, j->dest_names[i]);
+                mn++;
+            }
+            undo_push(a, mv, mn);
+            free(mv);
+        }
+    }
 
     a->paste = NULL;
     paste_unref(j);

@@ -5,6 +5,7 @@
 #define MAX_VISIBLE_QUADS 65536
 #define MAX_HISTORY 256
 #define MAX_CLIP 1024
+#define MAX_UNDO 64
 #define TREE_W 300
 #define MAX_SWAPCHAIN_IMAGES 8
 #define ATLAS_W 1024

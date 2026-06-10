@@ -68,6 +68,16 @@ typedef struct {
 } Drag;
 
 typedef struct {
+    char from[PATH_MAX];
+    char to[PATH_MAX];
+} UndoMove;
+
+typedef struct {
+    UndoMove *moves;
+    size_t n;
+} UndoOp;
+
+typedef struct {
     char cwd[PATH_MAX];
     char typed[PATH_MAX];
     size_t typed_len;
@@ -84,6 +94,8 @@ typedef struct {
     bool filtering;
     char filter[256];
     size_t filter_len;
+    UndoOp undo[MAX_UNDO];
+    size_t undo_n;
     double mouse_x, mouse_y;
     char status[PATH_MAX];
 
@@ -120,6 +132,8 @@ void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);
 void app_begin_newfile(App *a);
 void app_delete_targets(App *a);
+void app_undo(App *a);
+bool app_can_undo(const App *a);
 void app_show_properties(App *a);
 void app_close_properties(App *a);
 void app_props_tick(App *a);

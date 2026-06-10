@@ -106,6 +106,8 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         app_clipboard_set(&app, CLIP_CUT);
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_V) {
         app_paste(&app);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_Z) {
+        app_undo(&app);
     } else if (key == GLFW_KEY_ESCAPE) {
         glfwSetWindowShouldClose(window, GLFW_TRUE);
     } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_LEFT) {

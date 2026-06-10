@@ -1,4 +1,5 @@
 #include "config.h"
+#include "fs/ops.h"
 #include "ui/app.h"
 
 #include <assert.h>
@@ -48,6 +49,10 @@ int main(void) {
 
     char root[PATH_MAX];
     assert(realpath(tmpl, root));
+
+    char trashdir[PATH_MAX];
+    snprintf(trashdir, sizeof trashdir, "%s/trash", root);
+    assert(setenv("FILO_TRASH_DIR", trashdir, 1) == 0);
 
     char sub[PATH_MAX];
     snprintf(sub, sizeof sub, "%s/sub", root);
@@ -378,6 +383,99 @@ int main(void) {
     assert(strcmp(a.cwd, root) == 0);
     assert(unlink(alpha) == 0);
     assert(unlink(align) == 0);
+
+    /* trash + undo: delete moves to trash and is restorable */
+    char todel[PATH_MAX];
+    snprintf(todel, sizeof todel, "%s/todel.txt", root);
+    make_file(todel);
+    app_refresh(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        a.entries[i].selected = false;
+        if (strcmp(a.entries[i].name, "todel.txt") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_delete_targets(&a);
+    assert(!has_name(&a, "todel.txt"));
+    assert(access(todel, F_OK) != 0);
+    char trashed[PATH_MAX];
+    snprintf(trashed, sizeof trashed, "%s/trash/todel.txt", root);
+    assert(access(trashed, F_OK) == 0);
+    assert(app_can_undo(&a));
+    app_undo(&a);
+    assert(access(todel, F_OK) == 0);
+    assert(has_name(&a, "todel.txt"));
+    assert(unlink(todel) == 0);
+
+    /* rename undo */
+    char ren[PATH_MAX];
+    snprintf(ren, sizeof ren, "%s/ren.txt", root);
+    make_file(ren);
+    app_refresh(&a);
+    set_cursor(&a, "ren.txt");
+    app_begin_rename(&a);
+    snprintf(a.typed, sizeof a.typed, "renamed.txt");
+    a.typed_len = strlen(a.typed);
+    a.typed_caret = a.typed_len;
+    app_go_typed(&a);
+    assert(has_name(&a, "renamed.txt"));
+    assert(!has_name(&a, "ren.txt"));
+    app_undo(&a);
+    assert(has_name(&a, "ren.txt"));
+    assert(!has_name(&a, "renamed.txt"));
+    assert(unlink(ren) == 0);
+
+    /* move undo (drag/cut) */
+    char mvdst[PATH_MAX];
+    snprintf(mvdst, sizeof mvdst, "%s/mvdst", root);
+    assert(mkdir(mvdst, 0700) == 0);
+    char mvfile[PATH_MAX];
+    snprintf(mvfile, sizeof mvfile, "%s/mv.txt", root);
+    make_file(mvfile);
+    app_refresh(&a);
+    assert(app_drag_capture_path(&a, mvfile) == 1);
+    app_drop_move(&a, mvdst);
+    wait_paste(&a);
+    char mvmoved[PATH_MAX];
+    snprintf(mvmoved, sizeof mvmoved, "%s/mvdst/mv.txt", root);
+    assert(access(mvmoved, F_OK) == 0);
+    assert(access(mvfile, F_OK) != 0);
+    app_undo(&a);
+    assert(access(mvfile, F_OK) == 0);
+    assert(access(mvmoved, F_OK) != 0);
+    assert(unlink(mvfile) == 0);
+    assert(rmdir(mvdst) == 0);
+
+    /* multi-level undo restores ops newest-first */
+    char m1[PATH_MAX];
+    char m2[PATH_MAX];
+    snprintf(m1, sizeof m1, "%s/m1.txt", root);
+    snprintf(m2, sizeof m2, "%s/m2.txt", root);
+    make_file(m1);
+    make_file(m2);
+    app_refresh(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        a.entries[i].selected = false;
+        if (strcmp(a.entries[i].name, "m1.txt") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_delete_targets(&a);
+    for (size_t i = 0; i < a.n_entries; i++) {
+        a.entries[i].selected = false;
+        if (strcmp(a.entries[i].name, "m2.txt") == 0) {
+            a.menu.target = (ptrdiff_t)i;
+        }
+    }
+    app_delete_targets(&a);
+    assert(!has_name(&a, "m1.txt") && !has_name(&a, "m2.txt"));
+    app_undo(&a);
+    assert(has_name(&a, "m2.txt") && !has_name(&a, "m1.txt"));
+    app_undo(&a);
+    assert(has_name(&a, "m1.txt") && has_name(&a, "m2.txt"));
+    assert(unlink(m1) == 0);
+    assert(unlink(m2) == 0);
+    assert(fs_remove_recursive(trashdir) == 0);
 
     arena_destroy(&arena);
 
