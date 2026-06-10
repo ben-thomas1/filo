@@ -81,6 +81,9 @@ typedef struct {
     Clipboard clip;
     PasteJob *paste;
     Drag drag;
+    bool filtering;
+    char filter[256];
+    size_t filter_len;
     double mouse_x, mouse_y;
     char status[PATH_MAX];
 
@@ -135,6 +138,10 @@ void app_typed_move(App *a, ptrdiff_t delta);
 void app_typed_home(App *a);
 void app_typed_end(App *a);
 void app_typed_codepoint(App *a, unsigned int codepoint);
+void app_filter_begin(App *a);
+void app_filter_char(App *a, unsigned int codepoint);
+void app_filter_backspace(App *a);
+void app_filter_clear(App *a);
 void app_set_status(App *a, const char *fmt, ...);
 [[nodiscard]] int app_open_file(const App *a, const char *name);
 

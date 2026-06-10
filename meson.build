@@ -24,6 +24,7 @@ sys = host_machine.system()
 platform_src = sys == 'darwin' ? 'src/platform/platform_macos.c' : 'src/platform/platform_linux.c'
 
 core_sources = files(
+  'src/fuzzy.c',
   'src/memory.c',
   'src/fs/dir.c',
   'src/fs/info.c',
@@ -93,6 +94,11 @@ test_tree = executable('test_tree',
   dependencies: filo_core_dep,
 )
 
+test_fuzzy = executable('test_fuzzy',
+  'tests/test_fuzzy.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -118,6 +124,7 @@ test('dir', test_dir)
 test('ops', test_ops)
 test('info', test_info)
 test('tree', test_tree)
+test('fuzzy', test_fuzzy)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)

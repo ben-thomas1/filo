@@ -344,6 +344,41 @@ int main(void) {
     assert(rmdir(dstdir) == 0);
     assert(rmdir(srcdir) == 0);
 
+    /* search/filter narrows + ranks the current directory */
+    app_set_sort(&a, SORT_NAME);
+    char alpha[PATH_MAX];
+    snprintf(alpha, sizeof alpha, "%s/alpha.txt", root);
+    make_file(alpha);
+    char align[PATH_MAX];
+    snprintf(align, sizeof align, "%s/align.md", root);
+    make_file(align);
+    app_refresh(&a);
+    size_t full = a.n_entries;
+
+    a.filtering = true;
+    snprintf(a.filter, sizeof a.filter, "al");
+    a.filter_len = 2;
+    app_refresh(&a);
+    assert(a.n_entries == 2);
+    assert(strcmp(a.entries[0].name, "align.md") == 0);
+    assert(strcmp(a.entries[1].name, "alpha.txt") == 0);
+
+    app_filter_clear(&a);
+    assert(!a.filtering);
+    assert(a.n_entries == full);
+
+    a.filtering = true;
+    snprintf(a.filter, sizeof a.filter, "al");
+    a.filter_len = 2;
+    app_refresh(&a);
+    assert(a.n_entries == 2);
+    app_enter_dir(&a, "sub");
+    assert(!a.filtering);
+    app_go_up(&a);
+    assert(strcmp(a.cwd, root) == 0);
+    assert(unlink(alpha) == 0);
+    assert(unlink(align) == 0);
+
     arena_destroy(&arena);
 
     assert(unlink(hidden) == 0);

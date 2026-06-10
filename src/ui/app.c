@@ -2,6 +2,7 @@
 
 #include "fs/ops.h"
 #include "fs/path.h"
+#include "fuzzy.h"
 #include "platform/platform.h"
 #include "ui/tree.h"
 
@@ -23,26 +24,96 @@ static void copy_path(char out[PATH_MAX], const char *in) {
     snprintf(out, PATH_MAX, "%s", in);
 }
 
+typedef struct {
+    int score;
+    size_t idx;
+} ScoredEntry;
+
+static int cmp_scored(const void *a, const void *b) {
+    const ScoredEntry *x = a;
+    const ScoredEntry *y = b;
+    if (x->score != y->score) {
+        return x->score < y->score ? 1 : -1;  // higher score first
+    }
+    return x->idx < y->idx ? -1 : (x->idx > y->idx ? 1 : 0);  // stable by original order
+}
+
+static void apply_filter(App *a) {
+    if (!a->filtering || a->filter_len == 0 || a->n_entries == 0) {
+        return;
+    }
+
+    size_t n = a->n_entries;
+    ScoredEntry *se = malloc(n * sizeof *se);
+    Entry *tmp = malloc(n * sizeof *tmp);
+    if (!se || !tmp) {
+        free(se);
+        free(tmp);
+        return;
+    }
+
+    size_t m = 0;
+    for (size_t i = 0; i < n; i++) {
+        int s = fuzzy_score(a->entries[i].name, a->filter);
+        if (s >= 0) {
+            se[m].score = s;
+            se[m].idx = i;
+            m++;
+        }
+    }
+
+    qsort(se, m, sizeof *se, cmp_scored);
+    for (size_t i = 0; i < m; i++) {
+        tmp[i] = a->entries[se[i].idx];
+    }
+    for (size_t i = 0; i < m; i++) {
+        a->entries[i] = tmp[i];
+    }
+    a->n_entries = m;
+
+    free(tmp);
+    free(se);
+}
+
+static int load_entries(App *a) {
+    if (list_dir(g_arena, a->cwd, a->sort, a->show_hidden, &a->entries, &a->n_entries) != 0) {
+        app_set_status(a, "%s: %s", a->cwd, strerror(errno));
+        return -1;
+    }
+
+    apply_filter(a);
+    a->scroll_px = 0;
+    a->cursor = a->n_entries > 0 ? 0 : -1;
+    a->status[0] = '\0';
+    a->dirty = true;
+    return 0;
+}
+
 static int app_set_cwd(App *a, const char *path) {
     char real[PATH_MAX];
     if (path_canonical(real, path) != 0) {
         app_set_status(a, "%s: %s", path, strerror(errno));
         return -1;
     }
-    if (list_dir(g_arena, real, a->sort, a->show_hidden, &a->entries, &a->n_entries) != 0) {
-        app_set_status(a, "%s: %s", real, strerror(errno));
+
+    char saved[PATH_MAX];
+    copy_path(saved, a->cwd);
+    copy_path(a->cwd, real);
+    if (load_entries(a) != 0) {
+        copy_path(a->cwd, saved);
         return -1;
     }
 
-    copy_path(a->cwd, real);
     copy_path(a->typed, real);
     a->typed_len = strlen(a->typed);
     a->typed_caret = a->typed_len;
-    a->scroll_px = 0;
-    a->cursor = a->n_entries > 0 ? 0 : -1;
-    a->status[0] = '\0';
-    a->dirty = true;
     return 0;
+}
+
+static void clear_filter(App *a) {
+    a->filtering = false;
+    a->filter[0] = '\0';
+    a->filter_len = 0;
 }
 
 static void history_reset(App *a) {
@@ -87,6 +158,7 @@ void app_enter_dir(App *a, const char *name) {
         return;
     }
 
+    clear_filter(a);
     char joined[PATH_MAX];
     path_join(joined, a->cwd, name);
     if (app_set_cwd(a, joined) == 0) {
@@ -99,6 +171,7 @@ void app_open_path(App *a, const char *abs_path) {
         return;
     }
 
+    clear_filter(a);
     if (app_set_cwd(a, abs_path) == 0) {
         history_push_current(a);
     }
@@ -109,6 +182,7 @@ void app_go_up(App *a) {
         return;
     }
 
+    clear_filter(a);
     char parent[PATH_MAX];
     path_parent(parent, a->cwd);
     if (app_set_cwd(a, parent) == 0) {
@@ -186,6 +260,7 @@ void app_back(App *a) {
         return;
     }
 
+    clear_filter(a);
     int next = a->history_pos - 1;
     if (app_set_cwd(a, a->history[next]) == 0) {
         a->history_pos = next;
@@ -197,6 +272,7 @@ void app_forward(App *a) {
         return;
     }
 
+    clear_filter(a);
     int next = a->history_pos + 1;
     if (app_set_cwd(a, a->history[next]) == 0) {
         a->history_pos = next;
@@ -226,7 +302,46 @@ void app_refresh(App *a) {
         return;
     }
 
-    (void)app_set_cwd(a, a->cwd);
+    (void)load_entries(a);
+}
+
+void app_filter_begin(App *a) {
+    if (!a) {
+        return;
+    }
+    a->filtering = true;
+    a->filter[0] = '\0';
+    a->filter_len = 0;
+    (void)load_entries(a);
+}
+
+void app_filter_char(App *a, unsigned int codepoint) {
+    if (!a || !a->filtering || codepoint < 0x20 || codepoint > 0x7e ||
+        a->filter_len + 1 >= sizeof a->filter) {
+        return;
+    }
+    a->filter[a->filter_len++] = (char)codepoint;
+    a->filter[a->filter_len] = '\0';
+    (void)load_entries(a);
+}
+
+void app_filter_backspace(App *a) {
+    if (!a || !a->filtering || a->filter_len == 0) {
+        return;
+    }
+    a->filter[--a->filter_len] = '\0';
+    (void)load_entries(a);
+}
+
+void app_filter_clear(App *a) {
+    if (!a) {
+        return;
+    }
+    bool was = a->filtering;
+    clear_filter(a);
+    if (was) {
+        (void)load_entries(a);
+    }
 }
 
 void app_home(App *a) {
@@ -240,6 +355,7 @@ void app_home(App *a) {
         return;
     }
 
+    clear_filter(a);
     if (app_set_cwd(a, home) == 0) {
         history_push_current(a);
     }

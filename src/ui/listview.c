@@ -289,11 +289,24 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
                       COL_TEXT);
     }
 
-    const char *status = app->status[0] ? app->status :
-        "Buttons: Back Fwd Up Home Refresh Hidden   Keys: / path  1/2/3 sort";
-    uint32_t col = app->status[0] ? COL_ERROR : COL_DIM;
     float status_base = status_y + (status_h - font->px) * 0.5f + font->ascent;
-    text_draw(b, font, 12.0f, status_base, status, col);
+    if (app->filtering) {
+        char fbuf[320];
+        snprintf(fbuf, sizeof fbuf, "Filter: %s", app->filter);
+        text_draw(b, font, 12.0f, status_base, fbuf, COL_TEXT);
+        float w = text_measure(font, fbuf);
+        r2d_draw_rect(b, 12.0f + w + 2.0f, status_y + 6.0f, 2.0f, status_h - 12.0f, COL_TEXT);
+
+        char cnt[32];
+        snprintf(cnt, sizeof cnt, "(%zu)", app->n_entries);
+        float cw = text_measure(font, cnt);
+        text_draw(b, font, g_layout.viewport_w - cw - 12.0f, status_base, cnt, COL_DIM);
+    } else {
+        const char *status = app->status[0] ? app->status :
+            "Buttons: Back Fwd Up Home Refresh Hidden   Keys: ^F filter  / path  1/2/3 sort";
+        uint32_t col = app->status[0] ? COL_ERROR : COL_DIM;
+        text_draw(b, font, 12.0f, status_base, status, col);
+    }
 }
 
 static bool is_cut_source(const App *app, const char *name) {

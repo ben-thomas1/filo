@@ -94,7 +94,13 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_C) {
+    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_F) {
+        app_filter_begin(&app);
+    } else if (app.filtering && key == GLFW_KEY_ESCAPE) {
+        app_filter_clear(&app);
+    } else if (app.filtering && key == GLFW_KEY_BACKSPACE) {
+        app_filter_backspace(&app);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_C) {
         app_clipboard_set(&app, CLIP_COPY);
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_X) {
         app_clipboard_set(&app, CLIP_CUT);
@@ -141,6 +147,10 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
 
 static void char_cb(GLFWwindow *window, unsigned int codepoint) {
     (void)window;
+    if (app.filtering) {
+        app_filter_char(&app, codepoint);
+        return;
+    }
     if (!app.typing) {
         if (codepoint == '/') {
             app_begin_typed(&app, "/");
