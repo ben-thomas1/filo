@@ -33,6 +33,7 @@ core_sources = files(
   'src/gfx/renderer2d.c',
   'src/gfx/text.c',
   'src/ui/app.c',
+  'src/ui/favourites.c',
   'src/ui/listview.c',
   'src/ui/overlay.c',
   'src/ui/tree.c',
@@ -104,6 +105,11 @@ test_watch = executable('test_watch',
   dependencies: filo_core_dep,
 )
 
+test_favourites = executable('test_favourites',
+  'tests/test_favourites.c',
+  dependencies: filo_core_dep,
+)
+
 test_app = executable('test_app',
   'tests/test_app.c',
   dependencies: filo_core_dep,
@@ -131,6 +137,7 @@ test('info', test_info)
 test('tree', test_tree)
 test('fuzzy', test_fuzzy)
 test('watch', test_watch)
+test('favourites', test_favourites)
 test('app', test_app)
 test('renderer2d', test_renderer2d)
 test('listview', test_listview)

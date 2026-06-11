@@ -1,5 +1,7 @@
 #include "ui/overlay.h"
 
+#include "fs/path.h"
+#include "ui/favourites.h"
 #include "ui/listview.h"
 
 #include <stdio.h>
@@ -49,6 +51,7 @@ typedef enum {
     MI_PASTE,
     MI_RENAME,
     MI_DELETE,
+    MI_ADD_FAV,
     MI_PROPERTIES,
     MI_NEW_FOLDER,
     MI_NEW_FILE,
@@ -59,7 +62,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 8
+#define MENU_MAX_ROWS 9
 
 typedef struct {
     float x, y, w, h;
@@ -76,6 +79,10 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
         rows[n++] = (MenuRow){ MI_COPY, "Copy" };
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
         rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
+        if (app->menu.target >= 0 && (size_t)app->menu.target < app->n_entries &&
+            app->entries[app->menu.target].type == ENTRY_DIR) {
+            rows[n++] = (MenuRow){ MI_ADD_FAV, "Add to Favourites" };
+        }
         rows[n++] = (MenuRow){ MI_PROPERTIES, "Properties" };
     }
     if (app->clip.mode != CLIP_NONE) {
@@ -292,6 +299,13 @@ static bool consume_menu_click(App *app, double mx, double my) {
         overlay_close(app);
         app_begin_mkdir(app);
         break;
+    case MI_ADD_FAV: {
+        char p[PATH_MAX];
+        path_join(p, app->cwd, app->entries[app->menu.target].name);
+        favourites_add(&favourites, p);
+        overlay_close(app);
+        break;
+    }
     case MI_PROPERTIES:
         app->menu.open = false;
         app_show_properties(app);

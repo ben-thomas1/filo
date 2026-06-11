@@ -12,6 +12,25 @@
 
 Tree tree;
 
+static float g_band_top;
+static float g_band_h;
+
+void tree_set_viewport(float top, float height) {
+    g_band_top = top;
+    g_band_h = height;
+}
+
+static void tree_band(float *top, float *h) {
+    if (g_band_h > 0.0f) {
+        *top = g_band_top;
+        *h = g_band_h;
+        return;
+    }
+    ListLayout lay = listview_layout();
+    *top = lay.top;
+    *h = lay.viewport_h;
+}
+
 enum {
     ROW_H = 26,
     INDENT = 16,
@@ -197,34 +216,12 @@ static void expand_path(Tree *t, const char *path, bool show_hidden) {
     }
 }
 
-static bool reveal_index(const TreeNode *n, const char *path, int *cur, int *out) {
-    if (strcmp(n->path, path) == 0) {
-        *out = *cur;
-        return true;
-    }
-    (*cur)++;
-    if (n->expanded) {
-        for (size_t i = 0; i < n->n_children; i++) {
-            if (reveal_index(&n->children[i], path, cur, out)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 void tree_reveal(Tree *t, const char *path, bool show_hidden) {
     if (!t || !t->root || !path) {
         return;
     }
+    // Expand down to `path` but keep the root at the top (don't scroll it off).
     expand_path(t, path, show_hidden);
-
-    int cur = 0;
-    int idx = -1;
-    if (reveal_index(t->root, path, &cur, &idx) && idx >= 0) {
-        float y = (float)idx * ROW_H - ROW_H * 2.0f;
-        t->scroll = y > 0.0f ? y : 0.0f;
-    }
 }
 
 void tree_refresh(Tree *t, bool show_hidden) {
@@ -303,9 +300,9 @@ void tree_emit(Batch *b, Tree *t, const App *app, const Font *font) {
         return;
     }
 
-    ListLayout lay = listview_layout();
-    float top = lay.top;
-    float h = lay.viewport_h;
+    float top;
+    float h;
+    tree_band(&top, &h);
     r2d_draw_rect(b, 0.0f, top, (float)TREE_W, h, COL_TREE_BG);
 
     t->content_w = 0.0f;
@@ -362,12 +359,14 @@ bool tree_target_path(const Tree *t, double mx, double my, char out[PATH_MAX]) {
         return false;
     }
 
-    ListLayout lay = listview_layout();
-    if (my < lay.top || my >= lay.top + lay.viewport_h) {
+    float top;
+    float h;
+    tree_band(&top, &h);
+    if (my < top || my >= top + h) {
         return false;
     }
 
-    int target = (int)((my - lay.top + t->scroll) / ROW_H);
+    int target = (int)((my - top + t->scroll) / ROW_H);
     int cur = 0;
     const TreeNode *n = node_at(t->root, target, &cur);
     if (!n) {
@@ -382,9 +381,11 @@ void tree_scroll(Tree *t, double dy) {
         return;
     }
 
-    ListLayout lay = listview_layout();
+    float top;
+    float h;
+    tree_band(&top, &h);
     float content = (float)tree_visible_count(t) * ROW_H;
-    float max_scroll = content > lay.viewport_h ? content - lay.viewport_h : 0.0f;
+    float max_scroll = content > h ? content - h : 0.0f;
     float next = t->scroll - (float)dy;
     if (next < 0.0f) {
         next = 0.0f;

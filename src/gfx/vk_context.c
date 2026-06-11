@@ -4,6 +4,7 @@
 #include "gfx/vk_pipeline.h"
 #include "platform/platform.h"
 #include "ui/app.h"
+#include "ui/favourites.h"
 #include "ui/listview.h"
 #include "ui/overlay.h"
 #include "ui/tree.h"
@@ -38,6 +39,16 @@ static void apply_list_layout(VkContext *c) {
         .viewport_w = (float)c->extent.width,
         .viewport_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f,
     });
+
+    float side_top = 112.0f;
+    float side_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f;
+    float fav_h = FAV_HEADER_H + (float)favourites.n * FAV_ROW_H;
+    float max_fav = side_h * 0.6f;
+    if (fav_h > max_fav) {
+        fav_h = max_fav;
+    }
+    favourites_set_band(side_top, fav_h);
+    tree_set_viewport(side_top + fav_h, side_h - fav_h);
 }
 
 static void cursor_pos_framebuffer(GLFWwindow *window, double *x, double *y) {
@@ -199,7 +210,9 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
 static void drop_at(double mx, double my) {
     char dest[PATH_MAX];
     ptrdiff_t over = listview_hit(&app, mx, my);
-    if (tree_target_path(&tree, mx, my, dest)) {
+    if (favourites_band_contains(mx, my)) {
+        app_add_drag_to_favourites(&app);
+    } else if (tree_target_path(&tree, mx, my, dest)) {
         app_drop_move(&app, dest);
     } else if (over >= 0 && app.entries[over].type == ENTRY_DIR) {
         path_join(dest, app.cwd, app.entries[over].name);
@@ -243,6 +256,14 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (favourites_band_contains(mx, my)) {
+            ptrdiff_t fi = favourites_hit(&favourites, mx, my);
+            if (fi >= 0) {
+                favourites_remove(&favourites, (size_t)fi);
+                app.dirty = true;
+            }
+            return;
+        }
         if (!app.confirm.open && !app.props.open) {
             overlay_open_menu(&app, mx, my);
         }
@@ -250,6 +271,14 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     if (overlay_active(&app) && overlay_consume_click(&app, mx, my)) {
+        return;
+    }
+
+    if (favourites_band_contains(mx, my)) {
+        ptrdiff_t fi = favourites_hit(&favourites, mx, my);
+        if (fi >= 0) {
+            app_open_path(&app, favourites.items[(size_t)fi].path);
+        }
         return;
     }
 
@@ -979,6 +1008,7 @@ void render_frame(VkContext *c) {
         app_paste_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {
+            favourites_emit(&b, &favourites, &app, c->font);
             tree_emit(&b, &tree, &app, c->font);
             listview_emit_text(&b, &app, c->font);
             overlay_emit(&b, &app, c->font);

@@ -4,6 +4,7 @@
 #include "gfx/vk_pipeline.h"
 #include "memory.h"
 #include "ui/app.h"
+#include "ui/favourites.h"
 #include "ui/tree.h"
 
 #include <errno.h>
@@ -27,6 +28,7 @@ int main(int argc, char **argv) {
     if (have_home) {
         tree_reveal(&tree, home, app.show_hidden);
     }
+    favourites_load(&favourites);
 
     VkContext vk;
     if (vk_context_init(&vk, 1024, 768, "filo") != 0) {

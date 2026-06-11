@@ -1,6 +1,7 @@
 #include "config.h"
 #include "fs/ops.h"
 #include "ui/app.h"
+#include "ui/favourites.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -53,6 +54,10 @@ int main(void) {
     char trashdir[PATH_MAX];
     snprintf(trashdir, sizeof trashdir, "%s/trash", root);
     assert(setenv("FILO_TRASH_DIR", trashdir, 1) == 0);
+
+    char cfgdir[PATH_MAX];
+    snprintf(cfgdir, sizeof cfgdir, "%s/config", root);
+    assert(setenv("FILO_CONFIG_DIR", cfgdir, 1) == 0);
 
     char sub[PATH_MAX];
     snprintf(sub, sizeof sub, "%s/sub", root);
@@ -491,6 +496,22 @@ int main(void) {
     assert(a.cursor >= 0 && strcmp(a.entries[a.cursor].name, "keepme.txt") == 0);
     assert(unlink(ar) == 0);
     assert(unlink(extern_new) == 0);
+
+    /* favourites: trash accessor + drag-to-favourites (dirs only) */
+    char tdir[PATH_MAX];
+    app_trash_dir(tdir);
+    assert(strcmp(tdir, trashdir) == 0);
+
+    favourites.n = 0;
+    snprintf(a.drag.source_dir, sizeof a.drag.source_dir, "%s", root);
+    snprintf(a.drag.names[0], 256, "sub");          /* a directory */
+    snprintf(a.drag.names[1], 256, "visible.txt");  /* a file */
+    a.drag.n = 2;
+    app_add_drag_to_favourites(&a);
+    assert(favourites.n == 1);
+    assert(strcmp(favourites.items[0].name, "sub") == 0);
+    a.drag.n = 0;
+    assert(fs_remove_recursive(cfgdir) == 0);
 
     arena_destroy(&arena);
 

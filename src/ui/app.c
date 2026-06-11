@@ -4,6 +4,7 @@
 #include "fs/path.h"
 #include "fuzzy.h"
 #include "platform/platform.h"
+#include "ui/favourites.h"
 #include "ui/tree.h"
 
 #include <dirent.h>
@@ -473,6 +474,29 @@ static void resolve_trash_dir(char out[PATH_MAX]) {
         return;
     }
     snprintf(out, PATH_MAX, "/tmp/filo-trash");
+}
+
+void app_trash_dir(char out[PATH_MAX]) {
+    resolve_trash_dir(out);
+}
+
+void app_add_drag_to_favourites(App *a) {
+    if (!a) {
+        return;
+    }
+    size_t added = 0;
+    for (size_t i = 0; i < a->drag.n; i++) {
+        char p[PATH_MAX];
+        path_join(p, a->drag.source_dir, a->drag.names[i]);
+        struct stat st;
+        if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
+            favourites_add(&favourites, p);
+            added++;
+        }
+    }
+    if (added) {
+        app_set_status(a, "Added %zu to favourites", added);
+    }
 }
 
 static void undo_push(App *a, const UndoMove *moves, size_t n) {

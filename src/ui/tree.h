@@ -37,5 +37,6 @@ bool tree_target_path(const Tree *t, double mx, double my, char out[PATH_MAX]);
 void tree_emit(Batch *b, Tree *t, const App *app, const Font *font);
 void tree_scroll(Tree *t, double dy);
 void tree_scroll_x(Tree *t, double dx);
+void tree_set_viewport(float top, float height);
 
 #endif
