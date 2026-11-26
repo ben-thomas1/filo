@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 App app;
 
@@ -634,6 +636,57 @@ bool app_can_undo(const App *a) {
     return a && a->undo_n > 0;
 }
 
+static int trash_record_path(const char *trash, const char *name, char path[PATH_MAX]) {
+    if (snprintf(path, PATH_MAX, "%s.info/%s", trash, name) >= PATH_MAX) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return 0;
+}
+
+void app_restore_trash(App *a, ptrdiff_t index) {
+    char trash[PATH_MAX], record[PATH_MAX];
+    resolve_trash_dir(trash);
+    if (index < 0 || (size_t)index >= a->view->n_entries) { return; }
+    const char *name = a->view->entries[index].name;
+    if (trash_record_path(trash, name, record) != 0) { goto fail; }
+    FILE *file = fopen(record, "rb");
+    if (!file) { goto fail; }
+    char original[PATH_MAX];
+    size_t n = fread(original, 1, sizeof original, file);
+    bool valid = !ferror(file) && n > 1 && n < sizeof original &&
+                 original[0] == '/' && !memchr(original, 0, n);
+    fclose(file);
+    if (!valid) { errno = EINVAL; goto fail; }
+    original[n] = 0;
+    char parent[PATH_MAX], dest[PATH_MAX], src[PATH_MAX];
+    path_parent(parent, original);
+    if (fs_mkdirs(parent) != 0) { goto fail; }
+    fs_unique_path(parent, path_basename(original), dest);
+    path_join(src, trash, name);
+    if (fs_move(src, dest) != 0) { goto fail; }
+    unlink(record);
+    for (size_t i = a->undo_n; i-- > 0;) {
+        UndoOp *op = &a->undo[i];
+        for (size_t k = 0; k < op->n; k++) {
+            if (!strcmp(op->moves[k].to, src) && !strcmp(op->moves[k].from, original)) {
+                memmove(op->moves + k, op->moves + k + 1, (--op->n - k) * sizeof *op->moves);
+                if (!op->n) {
+                    free(op->moves);
+                    memmove(op, op + 1, (--a->undo_n - i) * sizeof *op);
+                }
+                goto restored;
+            }
+        }
+    }
+restored:
+    app_refresh(a);
+    app_set_status(a, "Restored to %s", dest);
+    return;
+fail:
+    app_set_status(a, "Restore: %s", strerror(errno));
+}
+
 void app_undo(App *a) {
     if (!a || a->undo_n == 0) {
         app_set_status(a, "Nothing to undo");
@@ -657,8 +710,15 @@ void app_undo(App *a) {
             snprintf(dest, sizeof dest, "%s", from);
         }
 
-        if (fs_move(to, dest) != 0 && err[0] == '\0') {
-            snprintf(err, sizeof err, "%s", strerror(errno));
+        if (fs_move(to, dest) != 0) {
+            if (!err[0]) { snprintf(err, sizeof err, "%s", strerror(errno)); }
+        } else {
+            char parent[PATH_MAX], trash[PATH_MAX], record[PATH_MAX];
+            path_parent(parent, to);
+            resolve_trash_dir(trash);
+            if (!strcmp(parent, trash) && trash_record_path(trash, path_basename(to), record) == 0) {
+                unlink(record);
+            }
         }
     }
 
@@ -678,11 +738,26 @@ static void trash_one(const char *dir, const char *trash, const char *name, Undo
     char dst[PATH_MAX];
     path_join(from, dir, name);
     fs_unique_path(trash, name, dst);
-    if (fs_move(from, dst) == 0) {
+    char record[PATH_MAX];
+    if (trash_record_path(trash, path_basename(dst), record) != 0) { goto fail; }
+    int fd = open(record, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd < 0) { goto fail; }
+    size_t len = strlen(from);
+    bool written = write(fd, from, len) == (ssize_t)len;
+    if (close(fd) != 0 || !written || fs_move(from, dst) != 0) {
+        int saved = errno;
+        unlink(record);
+        errno = saved;
+        goto fail;
+    }
+    {
         snprintf(moves[*nm].from, PATH_MAX, "%s", from);
         snprintf(moves[*nm].to, PATH_MAX, "%s", dst);
         (*nm)++;
-    } else if (err[0] == '\0') {
+    }
+    return;
+fail:
+    if (!err[0]) {
         snprintf(err, PATH_MAX, "%s: %s", name, strerror(errno));
     }
 }
@@ -735,7 +810,9 @@ void app_delete_targets(App *a) {
     a->confirm = (ConfirmDialog){};
     char trash[PATH_MAX];
     resolve_trash_dir(trash);
-    if (fs_mkdirs(trash) != 0) {
+    char info_dir[PATH_MAX];
+    if (snprintf(info_dir, sizeof info_dir, "%s.info", trash) >= PATH_MAX || fs_mkdirs(trash) != 0 ||
+        (mkdir(info_dir, 0700) != 0 && errno != EEXIST)) {
         app_set_status(a, "trash: %s", strerror(errno));
         free(targets.names);
         return;

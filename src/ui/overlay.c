@@ -47,7 +47,7 @@ enum {
 };
 
 typedef enum {
-    MI_TERMINAL,
+    MI_RESTORE, MI_TERMINAL,
     MI_SPLIT, MI_COPY_OTHER, MI_MOVE_OTHER,
     MI_CUT,
     MI_COPY,
@@ -65,7 +65,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 13
+#define MENU_MAX_ROWS 14
 
 typedef struct {
     float x, y, w, h;
@@ -78,6 +78,9 @@ static bool in_rect(Rect r, double x, double y) {
 static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     size_t n = 0;
     if (app->menu.has_target) {
+        char trash[PATH_MAX];
+        app_trash_dir(trash);
+        if (!strcmp(trash, app->view->cwd)) { rows[n++] = (MenuRow){ MI_RESTORE, "Restore" }; }
         rows[n++] = (MenuRow){ MI_CUT, "Cut" };
         rows[n++] = (MenuRow){ MI_COPY, "Copy" };
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
@@ -252,6 +255,10 @@ static bool consume_menu_click(App *app, double mx, double my) {
     }
 
     switch (rows[idx].action) {
+    case MI_RESTORE:
+        overlay_close(app);
+        app_restore_trash(app, app->menu.target);
+        break;
     case MI_TERMINAL: {
         char directory[PATH_MAX];
         const char *path = app->view->cwd;

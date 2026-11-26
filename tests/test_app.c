@@ -522,7 +522,23 @@ int main(void) {
     assert(has_name(&a, "m1.txt") && has_name(&a, "m2.txt"));
     assert(unlink(m1) == 0);
     assert(unlink(m2) == 0);
+    make_file(m1);
+    app_refresh(&a);
+    set_cursor(&a, "m1.txt");
+    a.menu.target = a.view->cursor;
+    app_delete_targets(&a);
+    make_file(m1);
+    app_open_path(&a, trashdir);
+    set_cursor(&a, "m1.txt");
+    app_restore_trash(&a, a.view->cursor);
+    char alternate[PATH_MAX];
+    snprintf(alternate, sizeof alternate, "%s/m1 copy.txt", root);
+    assert(unlink(alternate) == 0 && unlink(m1) == 0);
+    app_open_path(&a, root);
     assert(fs_remove_recursive(trashdir) == 0);
+    char metadata[PATH_MAX];
+    snprintf(metadata, sizeof metadata, "%s.info", trashdir);
+    assert(fs_remove_recursive(metadata) == 0);
 
     /* auto-refresh picks up external changes and keeps the cursor by name */
     char ar[PATH_MAX];

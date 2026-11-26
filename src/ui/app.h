@@ -174,6 +174,7 @@ bool app_paste_active(const App *a);
 size_t app_drag_capture(App *a, ptrdiff_t origin);
 size_t app_drag_capture_path(App *a, const char *abs_path);
 void app_drop_move(App *a, const char *dest_dir);
+void app_restore_trash(App *a, ptrdiff_t index);
 void app_trash_dir(char out[PATH_MAX]);
 void app_add_drag_to_favourites(App *a);
 void app_cancel_typed(App *a);
