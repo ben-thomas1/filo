@@ -392,7 +392,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     if (listview_path_hit(&app, mx, my)) {
-        app_begin_typed(&app, NULL);
+        listview_breadcrumb_click(&app, c->font, mx);
         return;
     }
 

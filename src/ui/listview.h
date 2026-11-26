@@ -39,6 +39,7 @@ void listview_emit(Batch *b, App *app);
 void listview_emit_rows(Batch *b, App *app, const Font *font);
 void listview_emit_text(Batch *b, App *app, const Font *font);
 ListButton listview_button_hit(const App *app, double mx, double my);
+void listview_breadcrumb_click(App *app, const Font *font, double mx);
 bool listview_path_hit(const App *app, double mx, double my);
 ptrdiff_t listview_hit(const App *app, double mx, double my);
 bool listview_tab_click(App *app, double mx, double my);

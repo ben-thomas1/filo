@@ -288,6 +288,49 @@ bool listview_tab_click(App *a, double mx, double my) {
     return true;
 }
 
+static void breadcrumbs(Batch *batch, App *app, const Font *font, double click) {
+    const char *path = app->view->cwd;
+    float edit_x = g_layout.viewport_w - 72;
+    float baseline = PATH_Y + (PATH_H - font->px) * 0.5f + font->ascent;
+    if (!batch && (click >= edit_x || app->typing)) {
+        app_begin_typed(app, NULL);
+        return;
+    }
+    if (batch) { text_draw(batch, font, edit_x + 6, baseline, "Edit", COL_DIM); }
+    float x = 14;
+    const char *p = path;
+    while (*p) {
+        const char *end = p == path ? p + 1 : strchr(p, '/');
+        if (!end) { end = p + strlen(p); }
+        char label[PATH_MAX];
+        size_t len = (size_t)(end - p);
+        memcpy(label, p, len);
+        label[len] = 0;
+        float width = text_measure(font, label) + 14;
+        if (!batch && click >= x && click < x + width && click < edit_x) {
+            char target[PATH_MAX];
+            size_t prefix = (size_t)(end - path);
+            memcpy(target, path, prefix);
+            target[prefix] = 0;
+            if (*end) { app_open_path(app, target); } else { app_begin_typed(app, NULL); }
+            return;
+        }
+        if (batch) {
+            text_draw_limit(batch, font, x, baseline, label, COL_TEXT, edit_x);
+            if (*end && p != path) { text_draw_limit(batch, font, x + width - 12, baseline, "/", COL_DIM, edit_x); }
+        }
+        x += width;
+        if (x >= edit_x) { break; }
+        p = *end == '/' ? end + 1 : end;
+    }
+    if (!batch) { app_begin_typed(app, NULL); }
+}
+
+void listview_breadcrumb_click(App *app, const Font *font, double mx) {
+    if (font) { breadcrumbs(NULL, app, font, mx); }
+    else { app_begin_typed(app, NULL); }
+}
+
 static void emit_chrome(Batch *b, App *app, const Font *font) {
     float header_h = g_layout.top;
     float status_h = g_layout.row_h;
@@ -329,8 +372,9 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
                           PATH_H, COL_HOVER);
         }
     }
-    text_draw(b, font, 14.0f, header_base, path, COL_TEXT);
+    if (!path_input) { breadcrumbs(b, app, font, -1); }
     if (path_input) {
+        text_draw(b, font, 14.0f, header_base, path, COL_TEXT);
         char head[PATH_MAX];
         memcpy(head, path, app->typed_caret);
         head[app->typed_caret] = '\0';
