@@ -77,8 +77,8 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
         rows[n++] = (MenuRow){ MI_COPY, "Copy" };
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
         rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
-        if (app->menu.target >= 0 && (size_t)app->menu.target < app->n_entries &&
-            app->entries[app->menu.target].type == ENTRY_DIR) {
+        if (app->menu.target >= 0 && (size_t)app->menu.target < app->view->n_entries &&
+            app->view->entries[app->menu.target].type == ENTRY_DIR) {
             rows[n++] = (MenuRow){ MI_ADD_FAV, "Add to Favourites" };
         }
         rows[n++] = (MenuRow){ MI_PROPERTIES, "Properties" };
@@ -164,7 +164,7 @@ static void confirm_delete(App *app, ptrdiff_t target) {
 
 void overlay_confirm_delete(App *app) {
     if (app) {
-        confirm_delete(app, app->cursor);
+        confirm_delete(app, app->view->cursor);
     }
 }
 
@@ -186,7 +186,7 @@ void overlay_open_menu(App *app, double mx, double my) {
     free(app->confirm.names);
     app->confirm = (ConfirmDialog){};
     if (hit >= 0) {
-        app->cursor = (int)hit;
+        app->view->cursor = (int)hit;
     }
     app->dirty = true;
 }
@@ -267,7 +267,7 @@ static bool consume_menu_click(App *app, double mx, double my) {
         break;
     case MI_ADD_FAV: {
         char p[PATH_MAX];
-        path_join(p, app->cwd, app->entries[app->menu.target].name);
+        path_join(p, app->view->cwd, app->view->entries[app->menu.target].name);
         favourites_add(&favourites, p);
         overlay_close(app);
         break;

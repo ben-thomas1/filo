@@ -36,14 +36,14 @@ static void apply_list_layout(VkContext *c) {
         .x_name = TREE_W + 22.0f,
         .x_size = TREE_W + 760.0f,
         .x_date = TREE_W + 930.0f,
-        .top = 112.0f,
+        .top = 148.0f,
         .viewport_w = (float)c->extent.width,
         .properties_w = app.props.open ? fminf(600.0f, (float)c->extent.width * 0.38f) : 0.0f,
-        .viewport_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f,
+        .viewport_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f,
     });
 
-    float side_top = 112.0f;
-    float side_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f;
+    float side_top = 148.0f;
+    float side_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f;
     float fav_h = FAV_HEADER_H + (float)favourites.n * FAV_ROW_H;
     float max_fav = side_h * 0.6f;
     if (fav_h > max_fav) {
@@ -109,11 +109,20 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_F) {
+    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_T && action == GLFW_PRESS) {
+        app_new_tab(&app);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_W && action == GLFW_PRESS) {
+        app_close_tab(&app);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_TAB) {
+        size_t i = 0;
+        while (app.tabs[i] != app.view) { i++; }
+        size_t step = (mods & GLFW_MOD_SHIFT) ? app.n_tabs - 1 : 1;
+        app_select_tab(&app, (i + step) % app.n_tabs);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_F) {
         app_filter_begin(&app);
-    } else if (app.filtering && key == GLFW_KEY_ESCAPE) {
+    } else if (app.view->filtering && key == GLFW_KEY_ESCAPE) {
         app_filter_clear(&app);
-    } else if (app.filtering && key == GLFW_KEY_BACKSPACE) {
+    } else if (app.view->filtering && key == GLFW_KEY_BACKSPACE) {
         app_filter_backspace(&app);
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_C) {
         app_clipboard_set(&app, CLIP_COPY);
@@ -145,13 +154,13 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         if (mods & GLFW_MOD_CONTROL) {
             app_home(&app);
         } else {
-            listview_move_cursor(&app, -((ptrdiff_t)app.n_entries));
+            listview_move_cursor(&app, -((ptrdiff_t)app.view->n_entries));
         }
     } else if (key == GLFW_KEY_END) {
-        listview_move_cursor(&app, (ptrdiff_t)app.n_entries);
+        listview_move_cursor(&app, (ptrdiff_t)app.view->n_entries);
     } else if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER) {
-        if (app.cursor >= 0) {
-            listview_activate(&app, (size_t)app.cursor);
+        if (app.view->cursor >= 0) {
+            listview_activate(&app, (size_t)app.view->cursor);
         }
     } else if (key == GLFW_KEY_BACKSPACE) {
         app_go_up(&app);
@@ -168,7 +177,7 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
 
 static void char_cb(GLFWwindow *window, unsigned int codepoint) {
     (void)window;
-    if (app.filtering) {
+    if (app.view->filtering) {
         app_filter_char(&app, codepoint);
         return;
     }
@@ -223,11 +232,11 @@ static void drop_at(double mx, double my) {
         app_add_drag_to_favourites(&app);
     } else if (tree_target_path(&tree, mx, my, dest)) {
         app_drop_move(&app, dest);
-    } else if (over >= 0 && app.entries[over].type == ENTRY_DIR) {
-        path_join(dest, app.cwd, app.entries[over].name);
+    } else if (over >= 0 && app.view->entries[over].type == ENTRY_DIR) {
+        path_join(dest, app.view->cwd, app.view->entries[over].name);
         app_drop_move(&app, dest);
     } else if (listview_button_hit(&app, mx, my) == LIST_BUTTON_UP) {
-        path_parent(dest, app.cwd);
+        path_parent(dest, app.view->cwd);
         app_drop_move(&app, dest);
     }
 }
@@ -248,7 +257,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         if (app.drag.active) {
             drop_at(mx, my);
         } else if (app.drag.pending && app.drag.from_tree) {
-            tree_toggle_path(&tree, app.drag.origin_path, app.show_hidden);
+            tree_toggle_path(&tree, app.drag.origin_path, app.view->show_hidden);
         } else if (app.drag.pending && app.drag.collapse_on_release) {
             listview_click(&app, app.drag.press_x, app.drag.press_y, false, false);
         }
@@ -287,6 +296,9 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         return;
     }
 
+    if (listview_tab_click(&app, mx, my)) {
+        return;
+    }
     if (favourites_band_contains(mx, my)) {
         ptrdiff_t fi = favourites_hit(&favourites, mx, my);
         if (fi >= 0) {
@@ -372,7 +384,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     ptrdiff_t hit = listview_hit(&app, mx, my);
     if (hit >= 0 && app.props.open) {
         char path[PATH_MAX];
-        path_join(path, app.cwd, app.entries[hit].name);
+        path_join(path, app.view->cwd, app.view->entries[hit].name);
         app_show_path_properties(&app, path);
     }
     bool shift = (mods & GLFW_MOD_SHIFT) != 0;
@@ -401,7 +413,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     app.drag.origin = hit;
     app.drag.press_x = mx;
     app.drag.press_y = my;
-    if (!shift && !ctrl && app.entries[hit].selected) {
+    if (!shift && !ctrl && app.view->entries[hit].selected) {
         app.drag.collapse_on_release = true;  // keep selection for a possible multi-drag
     } else {
         listview_click(&app, mx, my, shift, ctrl);
@@ -1003,9 +1015,9 @@ static void watch_start(const char *path) {
 }
 
 void watch_poll(App *app) {
-    if (strcmp(g_watch.path, app->cwd) != 0) {
+    if (strcmp(g_watch.path, app->view->cwd) != 0) {
         watch_stop();
-        watch_start(app->cwd);
+        watch_start(app->view->cwd);
     }
     if (atomic_load(&g_watch.changed)) {
         atomic_store(&g_watch.changed, false);

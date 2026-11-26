@@ -18,8 +18,8 @@ static void make_file(const char *path) {
 }
 
 static size_t index_of(const App *a, const char *name) {
-    for (size_t i = 0; i < a->n_entries; i++) {
-        if (strcmp(a->entries[i].name, name) == 0) {
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        if (strcmp(a->view->entries[i].name, name) == 0) {
             return i;
         }
     }
@@ -28,8 +28,8 @@ static size_t index_of(const App *a, const char *name) {
 
 static size_t selected_count(const App *a) {
     size_t n = 0;
-    for (size_t i = 0; i < a->n_entries; i++) {
-        n += a->entries[i].selected ? 1u : 0u;
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        n += a->view->entries[i].selected ? 1u : 0u;
     }
     return n;
 }
@@ -90,29 +90,29 @@ int main(void) {
     assert(listview_hit(&a, 1.0, 35.0) == -1);
 
     listview_click(&a, 1.0, 15.0, false, false);
-    assert(a.cursor == 1);
-    assert(a.entries[1].selected);
+    assert(a.view->cursor == 1);
+    assert(a.view->entries[1].selected);
     assert(selected_count(&a) == 1);
 
     listview_click(&a, 1.0, 25.0, true, false);
-    assert(a.cursor == 2);
+    assert(a.view->cursor == 2);
     assert(selected_count(&a) == 2);
 
     listview_click(&a, 1.0, 15.0, false, true);
-    assert(!a.entries[1].selected);
+    assert(!a.view->entries[1].selected);
     assert(selected_count(&a) == 1);
 
     listview_scroll(&a, -100.0);
-    assert(a.scroll_px == 10);
+    assert(a.view->scroll_px == 10);
     assert(listview_hit(&a, 1.0, 5.0) == 1);
 
     listview_move_cursor(&a, -100);
-    assert(a.cursor == 0);
-    assert(a.scroll_px == 0);
+    assert(a.view->cursor == 0);
+    assert(a.view->scroll_px == 0);
 
     listview_move_cursor(&a, 100);
-    assert(a.cursor == (int)a.n_entries - 1);
-    assert(a.scroll_px == 10);
+    assert(a.view->cursor == (int)a.view->n_entries - 1);
+    assert(a.view->scroll_px == 10);
 
     Vertex verts[18] = {};
     Batch b = { .out = verts, .cap = 18, .white_u = 0.5f, .white_v = 0.5f };
@@ -122,7 +122,7 @@ int main(void) {
 
     size_t sub_i = index_of(&a, "sub");
     listview_activate(&a, sub_i);
-    assert(strcmp(a.cwd, sub) == 0);
+    assert(strcmp(a.view->cwd, sub) == 0);
 
     arena_destroy(&arena);
 

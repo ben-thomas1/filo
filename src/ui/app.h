@@ -81,28 +81,15 @@ typedef struct {
     size_t n;
 } UndoOp;
 
+enum { MAX_TABS = 12 };
+
 typedef struct {
+    Arena *arena;
+    Arena owned_arena;
     char cwd[PATH_MAX];
-    char typed[PATH_MAX];
-    size_t typed_len;
-    size_t typed_caret;
-    bool typing;
-    InputMode input_mode;
-    char rename_from[PATH_MAX];
-    ContextMenu menu;
-    ConfirmDialog confirm;
-    Properties props;
-    Clipboard clip;
-    PasteJob *paste;
-    Drag drag;
     bool filtering;
     char filter[256];
     size_t filter_len;
-    UndoOp undo[MAX_UNDO];
-    size_t undo_n;
-    double mouse_x, mouse_y;
-    char status[PATH_MAX];
-
     char history[MAX_HISTORY][PATH_MAX];
     int history_len;
     int history_pos;
@@ -115,12 +102,40 @@ typedef struct {
     SortMode sort;
     bool show_hidden;
 
+} DirectoryView;
+
+typedef struct {
+    DirectoryView initial_view;
+    DirectoryView *view;
+    DirectoryView *tabs[MAX_TABS];
+    size_t n_tabs;
+    char typed[PATH_MAX];
+    size_t typed_len;
+    size_t typed_caret;
+    bool typing;
+    InputMode input_mode;
+    char rename_from[PATH_MAX];
+    ContextMenu menu;
+    ConfirmDialog confirm;
+    Properties props;
+    Clipboard clip;
+    PasteJob *paste;
+    Drag drag;
+    UndoOp undo[MAX_UNDO];
+    size_t undo_n;
+    double mouse_x, mouse_y;
+    char status[PATH_MAX];
+
     bool dirty;
 } App;
 
 extern App app;
 
 [[nodiscard]] int app_init(App *a, Arena *per_dir, const char *start);
+void app_new_tab(App *a);
+void app_select_tab(App *a, size_t index);
+void app_close_tab(App *a);
+void app_free_tabs(App *a);
 void app_enter_dir(App *a, const char *name);
 void app_open_path(App *a, const char *abs_path);
 void app_go_up(App *a);

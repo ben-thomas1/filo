@@ -19,7 +19,7 @@
 
 App app;
 
-static Arena *g_arena;
+
 
 static void undo_push(App *a, const UndoMove *moves, size_t n);
 
@@ -42,11 +42,11 @@ static int cmp_scored(const void *a, const void *b) {
 }
 
 static void apply_filter(App *a) {
-    if (!a->filtering || a->filter_len == 0 || a->n_entries == 0) {
+    if (!a->view->filtering || a->view->filter_len == 0 || a->view->n_entries == 0) {
         return;
     }
 
-    size_t n = a->n_entries;
+    size_t n = a->view->n_entries;
     ScoredEntry *se = malloc(n * sizeof *se);
     Entry *tmp = malloc(n * sizeof *tmp);
     if (!se || !tmp) {
@@ -57,7 +57,7 @@ static void apply_filter(App *a) {
 
     size_t m = 0;
     for (size_t i = 0; i < n; i++) {
-        int s = fuzzy_score(a->entries[i].name, a->filter);
+        int s = fuzzy_score(a->view->entries[i].name, a->view->filter);
         if (s >= 0) {
             se[m].score = s;
             se[m].idx = i;
@@ -67,26 +67,26 @@ static void apply_filter(App *a) {
 
     qsort(se, m, sizeof *se, cmp_scored);
     for (size_t i = 0; i < m; i++) {
-        tmp[i] = a->entries[se[i].idx];
+        tmp[i] = a->view->entries[se[i].idx];
     }
     for (size_t i = 0; i < m; i++) {
-        a->entries[i] = tmp[i];
+        a->view->entries[i] = tmp[i];
     }
-    a->n_entries = m;
+    a->view->n_entries = m;
 
     free(tmp);
     free(se);
 }
 
 static int load_entries(App *a) {
-    if (list_dir(g_arena, a->cwd, a->sort, a->show_hidden, &a->entries, &a->n_entries) != 0) {
-        app_set_status(a, "%s: %s", a->cwd, strerror(errno));
+    if (list_dir(a->view->arena, a->view->cwd, a->view->sort, a->view->show_hidden, &a->view->entries, &a->view->n_entries) != 0) {
+        app_set_status(a, "%s: %s", a->view->cwd, strerror(errno));
         return -1;
     }
 
     apply_filter(a);
-    a->scroll_px = 0;
-    a->cursor = a->n_entries > 0 ? 0 : -1;
+    a->view->scroll_px = 0;
+    a->view->cursor = a->view->n_entries > 0 ? 0 : -1;
     a->status[0] = '\0';
     a->dirty = true;
     return 0;
@@ -100,10 +100,10 @@ static int app_set_cwd(App *a, const char *path) {
     }
 
     char saved[PATH_MAX];
-    copy_path(saved, a->cwd);
-    copy_path(a->cwd, real);
+    copy_path(saved, a->view->cwd);
+    copy_path(a->view->cwd, real);
     if (load_entries(a) != 0) {
-        copy_path(a->cwd, saved);
+        copy_path(a->view->cwd, saved);
         return -1;
     }
 
@@ -114,31 +114,31 @@ static int app_set_cwd(App *a, const char *path) {
 }
 
 static void clear_filter(App *a) {
-    a->filtering = false;
-    a->filter[0] = '\0';
-    a->filter_len = 0;
+    a->view->filtering = false;
+    a->view->filter[0] = '\0';
+    a->view->filter_len = 0;
 }
 
 static void history_reset(App *a) {
-    a->history_len = 1;
-    a->history_pos = 0;
-    copy_path(a->history[0], a->cwd);
+    a->view->history_len = 1;
+    a->view->history_pos = 0;
+    copy_path(a->view->history[0], a->view->cwd);
 }
 
 static void history_push_current(App *a) {
-    if (a->history_pos + 1 < a->history_len) {
-        a->history_len = a->history_pos + 1;
+    if (a->view->history_pos + 1 < a->view->history_len) {
+        a->view->history_len = a->view->history_pos + 1;
     }
 
-    if (a->history_len == MAX_HISTORY) {
-        memmove(a->history[0], a->history[1], (MAX_HISTORY - 1) * PATH_MAX);
-        a->history_len--;
-        a->history_pos--;
+    if (a->view->history_len == MAX_HISTORY) {
+        memmove(a->view->history[0], a->view->history[1], (MAX_HISTORY - 1) * PATH_MAX);
+        a->view->history_len--;
+        a->view->history_pos--;
     }
 
-    a->history_pos = a->history_len;
-    copy_path(a->history[a->history_pos], a->cwd);
-    a->history_len++;
+    a->view->history_pos = a->view->history_len;
+    copy_path(a->view->history[a->view->history_pos], a->view->cwd);
+    a->view->history_len++;
 }
 
 int app_init(App *a, Arena *per_dir, const char *start) {
@@ -147,13 +147,84 @@ int app_init(App *a, Arena *per_dir, const char *start) {
         return -1;
     }
 
-    *a = (App){ .cursor = -1, .sort = SORT_NAME };
-    g_arena = per_dir;
+    *a = (App){};
+    a->view = &a->initial_view;
+    a->view->cursor = -1;
+    a->view->arena = per_dir;
+    a->tabs[0] = a->view;
+    a->n_tabs = 1;
     if (app_set_cwd(a, start) != 0) {
         return -1;
     }
     history_reset(a);
     return 0;
+}
+
+void app_select_tab(App *a, size_t index) {
+    if (index >= a->n_tabs || a->view == a->tabs[index]) {
+        return;
+    }
+    a->view = a->tabs[index];
+    a->menu.open = false;
+    a->drag.pending = false;
+    a->drag.active = false;
+    app_cancel_typed(a);
+    a->dirty = true;
+}
+
+void app_new_tab(App *a) {
+    if (a->n_tabs == MAX_TABS) {
+        app_set_status(a, "Tab limit reached");
+        return;
+    }
+    DirectoryView *tab = calloc(1, sizeof *tab);
+    if (!tab) {
+        app_set_status(a, "Out of memory");
+        return;
+    }
+    DirectoryView *previous = a->view;
+    tab->owned_arena = arena_create(PER_DIR_BYTES);
+    tab->arena = &tab->owned_arena;
+    tab->sort = previous->sort;
+    tab->show_hidden = previous->show_hidden;
+    a->view = tab;
+    if (app_set_cwd(a, previous->cwd) != 0) {
+        a->view = previous;
+        arena_destroy(tab->arena);
+        free(tab);
+        return;
+    }
+    history_reset(a);
+    a->tabs[a->n_tabs++] = tab;
+    a->dirty = true;
+}
+
+static void free_tab(App *a, DirectoryView *tab) {
+    if (tab != &a->initial_view) {
+        arena_destroy(tab->arena);
+        free(tab);
+    }
+}
+
+void app_close_tab(App *a) {
+    if (a->n_tabs == 1) {
+        return;
+    }
+    size_t i = 0;
+    while (a->tabs[i] != a->view) {
+        i++;
+    }
+    DirectoryView *old = a->view;
+    app_select_tab(a, i ? i - 1 : 1);
+    a->n_tabs--;
+    memmove(a->tabs + i, a->tabs + i + 1, (a->n_tabs - i) * sizeof *a->tabs);
+    free_tab(a, old);
+}
+
+void app_free_tabs(App *a) {
+    for (size_t i = 0; i < a->n_tabs; i++) {
+        free_tab(a, a->tabs[i]);
+    }
 }
 
 void app_enter_dir(App *a, const char *name) {
@@ -163,7 +234,7 @@ void app_enter_dir(App *a, const char *name) {
 
     clear_filter(a);
     char joined[PATH_MAX];
-    path_join(joined, a->cwd, name);
+    path_join(joined, a->view->cwd, name);
     if (app_set_cwd(a, joined) == 0) {
         history_push_current(a);
     }
@@ -187,7 +258,7 @@ void app_go_up(App *a) {
 
     clear_filter(a);
     char parent[PATH_MAX];
-    path_parent(parent, a->cwd);
+    path_parent(parent, a->view->cwd);
     if (app_set_cwd(a, parent) == 0) {
         history_push_current(a);
     }
@@ -205,7 +276,7 @@ static void app_commit_name(App *a) {
     }
 
     char target[PATH_MAX];
-    path_join(target, a->cwd, a->typed);
+    path_join(target, a->view->cwd, a->typed);
 
     int rc;
     if (a->input_mode == INPUT_RENAME) {
@@ -214,7 +285,7 @@ static void app_commit_name(App *a) {
             return;
         }
         char from[PATH_MAX];
-        path_join(from, a->cwd, a->rename_from);
+        path_join(from, a->view->cwd, a->rename_from);
         rc = fs_rename(from, target);
         if (rc == 0) {
             UndoMove m;
@@ -256,7 +327,7 @@ void app_go_typed(App *a) {
     if (norm[0] == '/') {
         copy_path(target, norm);
     } else {
-        path_join(target, a->cwd, norm);
+        path_join(target, a->view->cwd, norm);
     }
 
     if (app_set_cwd(a, target) == 0) {
@@ -269,36 +340,36 @@ void app_go_typed(App *a) {
 }
 
 void app_back(App *a) {
-    if (!a || a->history_pos <= 0) {
+    if (!a || a->view->history_pos <= 0) {
         return;
     }
 
     clear_filter(a);
-    int next = a->history_pos - 1;
-    if (app_set_cwd(a, a->history[next]) == 0) {
-        a->history_pos = next;
+    int next = a->view->history_pos - 1;
+    if (app_set_cwd(a, a->view->history[next]) == 0) {
+        a->view->history_pos = next;
     }
 }
 
 void app_forward(App *a) {
-    if (!a || a->history_pos + 1 >= a->history_len) {
+    if (!a || a->view->history_pos + 1 >= a->view->history_len) {
         return;
     }
 
     clear_filter(a);
-    int next = a->history_pos + 1;
-    if (app_set_cwd(a, a->history[next]) == 0) {
-        a->history_pos = next;
+    int next = a->view->history_pos + 1;
+    if (app_set_cwd(a, a->view->history[next]) == 0) {
+        a->view->history_pos = next;
     }
 }
 
 void app_set_sort(App *a, SortMode s) {
-    if (!a || a->sort == s) {
+    if (!a || a->view->sort == s) {
         return;
     }
 
-    a->sort = s;
-    (void)app_set_cwd(a, a->cwd);
+    a->view->sort = s;
+    (void)app_set_cwd(a, a->view->cwd);
 }
 
 void app_toggle_hidden(App *a) {
@@ -306,8 +377,8 @@ void app_toggle_hidden(App *a) {
         return;
     }
 
-    a->show_hidden = !a->show_hidden;
-    (void)app_set_cwd(a, a->cwd);
+    a->view->show_hidden = !a->view->show_hidden;
+    (void)app_set_cwd(a, a->view->cwd);
 }
 
 void app_refresh(App *a) {
@@ -324,51 +395,51 @@ void app_auto_refresh(App *a) {
     }
 
     char keep[256] = { 0 };
-    if (a->cursor >= 0 && (size_t)a->cursor < a->n_entries) {
-        snprintf(keep, sizeof keep, "%s", a->entries[a->cursor].name);
+    if (a->view->cursor >= 0 && (size_t)a->view->cursor < a->view->n_entries) {
+        snprintf(keep, sizeof keep, "%s", a->view->entries[a->view->cursor].name);
     }
-    size_t scroll = a->scroll_px;
+    size_t scroll = a->view->scroll_px;
 
     if (load_entries(a) != 0) {
         return;
     }
 
     if (keep[0]) {
-        for (size_t i = 0; i < a->n_entries; i++) {
-            if (strcmp(a->entries[i].name, keep) == 0) {
-                a->cursor = (int)i;
+        for (size_t i = 0; i < a->view->n_entries; i++) {
+            if (strcmp(a->view->entries[i].name, keep) == 0) {
+                a->view->cursor = (int)i;
                 break;
             }
         }
     }
-    a->scroll_px = scroll;
+    a->view->scroll_px = scroll;
 }
 
 void app_filter_begin(App *a) {
     if (!a) {
         return;
     }
-    a->filtering = true;
-    a->filter[0] = '\0';
-    a->filter_len = 0;
+    a->view->filtering = true;
+    a->view->filter[0] = '\0';
+    a->view->filter_len = 0;
     (void)load_entries(a);
 }
 
 void app_filter_char(App *a, unsigned int codepoint) {
-    if (!a || !a->filtering || codepoint < 0x20 || codepoint > 0x7e ||
-        a->filter_len + 1 >= sizeof a->filter) {
+    if (!a || !a->view->filtering || codepoint < 0x20 || codepoint > 0x7e ||
+        a->view->filter_len + 1 >= sizeof a->view->filter) {
         return;
     }
-    a->filter[a->filter_len++] = (char)codepoint;
-    a->filter[a->filter_len] = '\0';
+    a->view->filter[a->view->filter_len++] = (char)codepoint;
+    a->view->filter[a->view->filter_len] = '\0';
     (void)load_entries(a);
 }
 
 void app_filter_backspace(App *a) {
-    if (!a || !a->filtering || a->filter_len == 0) {
+    if (!a || !a->view->filtering || a->view->filter_len == 0) {
         return;
     }
-    a->filter[--a->filter_len] = '\0';
+    a->view->filter[--a->view->filter_len] = '\0';
     (void)load_entries(a);
 }
 
@@ -376,7 +447,7 @@ void app_filter_clear(App *a) {
     if (!a) {
         return;
     }
-    bool was = a->filtering;
+    bool was = a->view->filtering;
     clear_filter(a);
     if (was) {
         (void)load_entries(a);
@@ -410,7 +481,7 @@ void app_begin_typed(App *a, const char *prefix) {
     if (prefix) {
         copy_path(a->typed, prefix);
     } else {
-        copy_path(a->typed, a->cwd);
+        copy_path(a->typed, a->view->cwd);
     }
     a->typed_len = strlen(a->typed);
     a->typed_caret = a->typed_len;
@@ -418,11 +489,11 @@ void app_begin_typed(App *a, const char *prefix) {
 }
 
 void app_begin_rename(App *a) {
-    if (!a || a->cursor < 0 || (size_t)a->cursor >= a->n_entries) {
+    if (!a || a->view->cursor < 0 || (size_t)a->view->cursor >= a->view->n_entries) {
         return;
     }
 
-    const char *name = a->entries[a->cursor].name;
+    const char *name = a->view->entries[a->view->cursor].name;
     copy_path(a->rename_from, name);
     copy_path(a->typed, name);
     a->typed_len = strlen(a->typed);
@@ -557,7 +628,7 @@ void app_undo(App *a) {
 
     free(op.moves);
     app_refresh(a);
-    tree_refresh(&tree, a->show_hidden);
+    tree_refresh(&tree, a->view->show_hidden);
     if (err[0]) {
         app_set_status(a, "Undo: %s", err);
     } else {
@@ -586,35 +657,35 @@ bool app_capture_delete_targets(App *a, ptrdiff_t target) {
     *dialog = (ConfirmDialog){};
     size_t selected = 0;
     size_t bytes = 0;
-    for (size_t i = 0; i < a->n_entries; i++) {
-        if (a->entries[i].selected) {
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        if (a->view->entries[i].selected) {
             selected++;
-            bytes += strlen(a->entries[i].name) + 1;
+            bytes += strlen(a->view->entries[i].name) + 1;
         }
     }
 
-    if (!selected && (target < 0 || (size_t)target >= a->n_entries)) {
+    if (!selected && (target < 0 || (size_t)target >= a->view->n_entries)) {
         return false;
     }
     if (!selected) {
-        bytes = strlen(a->entries[target].name) + 1;
+        bytes = strlen(a->view->entries[target].name) + 1;
     }
     dialog->names = malloc(bytes);
     if (!dialog->names) {
         app_set_status(a, "Out of memory");
         return false;
     }
-    copy_path(dialog->source_dir, a->cwd);
+    copy_path(dialog->source_dir, a->view->cwd);
     if (selected) {
         char *next = dialog->names;
-        for (size_t i = 0; i < a->n_entries; i++) {
-            if (a->entries[i].selected) {
-                next = stpcpy(next, a->entries[i].name) + 1;
+        for (size_t i = 0; i < a->view->n_entries; i++) {
+            if (a->view->entries[i].selected) {
+                next = stpcpy(next, a->view->entries[i].name) + 1;
             }
         }
         dialog->n = selected;
     } else {
-        memcpy(dialog->names, a->entries[target].name, bytes);
+        memcpy(dialog->names, a->view->entries[target].name, bytes);
         dialog->n = 1;
     }
     return true;
@@ -653,7 +724,7 @@ void app_delete_targets(App *a) {
     free(moves);
 
     app_refresh(a);
-    tree_refresh(&tree, a->show_hidden);
+    tree_refresh(&tree, a->view->show_hidden);
     if (err[0]) {
         app_set_status(a, "%s", err);
     } else {
@@ -763,15 +834,15 @@ void app_show_properties(App *a) {
     }
 
     ptrdiff_t target = a->menu.target;
-    if (target < 0 || (size_t)target >= a->n_entries) {
-        target = a->cursor;
+    if (target < 0 || (size_t)target >= a->view->n_entries) {
+        target = a->view->cursor;
     }
-    if (target < 0 || (size_t)target >= a->n_entries) {
+    if (target < 0 || (size_t)target >= a->view->n_entries) {
         return;
     }
 
     char p[PATH_MAX];
-    path_join(p, a->cwd, a->entries[target].name);
+    path_join(p, a->view->cwd, a->view->entries[target].name);
     app_show_path_properties(a, p);
 }
 
@@ -837,21 +908,21 @@ void app_clipboard_set(App *a, ClipMode mode) {
     }
 
     a->clip.n = 0;
-    snprintf(a->clip.source_dir, sizeof a->clip.source_dir, "%s", a->cwd);
+    snprintf(a->clip.source_dir, sizeof a->clip.source_dir, "%s", a->view->cwd);
 
     size_t selected = 0;
-    for (size_t i = 0; i < a->n_entries; i++) {
-        selected += a->entries[i].selected ? 1u : 0u;
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        selected += a->view->entries[i].selected ? 1u : 0u;
     }
 
     if (selected > 0) {
-        for (size_t i = 0; i < a->n_entries && a->clip.n < MAX_CLIP; i++) {
-            if (a->entries[i].selected) {
-                snprintf(a->clip.names[a->clip.n++], 256, "%s", a->entries[i].name);
+        for (size_t i = 0; i < a->view->n_entries && a->clip.n < MAX_CLIP; i++) {
+            if (a->view->entries[i].selected) {
+                snprintf(a->clip.names[a->clip.n++], 256, "%s", a->view->entries[i].name);
             }
         }
-    } else if (a->cursor >= 0 && (size_t)a->cursor < a->n_entries) {
-        snprintf(a->clip.names[a->clip.n++], 256, "%s", a->entries[a->cursor].name);
+    } else if (a->view->cursor >= 0 && (size_t)a->view->cursor < a->view->n_entries) {
+        snprintf(a->clip.names[a->clip.n++], 256, "%s", a->view->entries[a->view->cursor].name);
     }
 
     if (a->clip.n == 0) {
@@ -988,7 +1059,7 @@ void app_paste(App *a) {
         return;
     }
 
-    start_paste_job(a, a->clip.source_dir, a->cwd, a->clip.names, a->clip.n,
+    start_paste_job(a, a->clip.source_dir, a->view->cwd, a->clip.names, a->clip.n,
                     a->clip.mode, a->clip.mode == CLIP_CUT);
 }
 
@@ -1032,7 +1103,7 @@ void app_paste_tick(App *a) {
     paste_unref(j);
 
     app_refresh(a);
-    tree_refresh(&tree, a->show_hidden);
+    tree_refresh(&tree, a->view->show_hidden);
     if (en != 0) {
         app_set_status(a, "%s: %s", err_name, strerror(en));
     } else {
@@ -1054,21 +1125,21 @@ size_t app_drag_capture(App *a, ptrdiff_t origin) {
     }
 
     a->drag.n = 0;
-    snprintf(a->drag.source_dir, sizeof a->drag.source_dir, "%s", a->cwd);
+    snprintf(a->drag.source_dir, sizeof a->drag.source_dir, "%s", a->view->cwd);
 
     size_t selected = 0;
-    for (size_t i = 0; i < a->n_entries; i++) {
-        selected += a->entries[i].selected ? 1u : 0u;
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        selected += a->view->entries[i].selected ? 1u : 0u;
     }
 
     if (selected > 0) {
-        for (size_t i = 0; i < a->n_entries && a->drag.n < MAX_CLIP; i++) {
-            if (a->entries[i].selected) {
-                snprintf(a->drag.names[a->drag.n++], 256, "%s", a->entries[i].name);
+        for (size_t i = 0; i < a->view->n_entries && a->drag.n < MAX_CLIP; i++) {
+            if (a->view->entries[i].selected) {
+                snprintf(a->drag.names[a->drag.n++], 256, "%s", a->view->entries[i].name);
             }
         }
-    } else if (origin >= 0 && (size_t)origin < a->n_entries) {
-        snprintf(a->drag.names[a->drag.n++], 256, "%s", a->entries[origin].name);
+    } else if (origin >= 0 && (size_t)origin < a->view->n_entries) {
+        snprintf(a->drag.names[a->drag.n++], 256, "%s", a->view->entries[origin].name);
     }
 
     return a->drag.n;
@@ -1113,7 +1184,7 @@ void app_cancel_typed(App *a) {
 
     a->typing = false;
     a->input_mode = INPUT_NONE;
-    copy_path(a->typed, a->cwd);
+    copy_path(a->typed, a->view->cwd);
     a->typed_len = strlen(a->typed);
     a->typed_caret = a->typed_len;
     a->dirty = true;
@@ -1212,7 +1283,7 @@ int app_open_file(const App *a, const char *name) {
     }
 
     char joined[PATH_MAX];
-    path_join(joined, a->cwd, name);
+    path_join(joined, a->view->cwd, name);
     int rc = platform_open_file(joined);
     if (rc != 0) {
         app_set_status((App *)a, "%s: %s", joined, strerror(errno));

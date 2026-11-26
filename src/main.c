@@ -26,7 +26,7 @@ int main(int argc, char **argv) {
 
     tree_init(&tree, "/");
     if (have_home) {
-        tree_reveal(&tree, home, app.show_hidden);
+        tree_reveal(&tree, home, app.view->show_hidden);
     }
     favourites_load(&favourites);
 
@@ -91,6 +91,7 @@ int main(int argc, char **argv) {
     app_close_properties(&app);
     tree_free(&tree);
     free(app.confirm.names);
+    app_free_tabs(&app);
     if (vkDeviceWaitIdle(vk.device) != VK_SUCCESS) {
         exit_code = 1;
     }

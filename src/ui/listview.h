@@ -39,6 +39,7 @@ void listview_emit_text(Batch *b, App *app, const Font *font);
 ListButton listview_button_hit(const App *app, double mx, double my);
 bool listview_path_hit(const App *app, double mx, double my);
 ptrdiff_t listview_hit(const App *app, double mx, double my);
+bool listview_tab_click(App *app, double mx, double my);
 void listview_scroll(App *app, double dy_px);
 void listview_move_cursor(App *app, ptrdiff_t delta);
 void listview_page(App *app, ptrdiff_t pages);

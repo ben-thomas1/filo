@@ -21,8 +21,8 @@ static void make_file(const char *path) {
 }
 
 static bool has_name(const App *a, const char *name) {
-    for (size_t i = 0; i < a->n_entries; i++) {
-        if (strcmp(a->entries[i].name, name) == 0) {
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        if (strcmp(a->view->entries[i].name, name) == 0) {
             return true;
         }
     }
@@ -30,9 +30,9 @@ static bool has_name(const App *a, const char *name) {
 }
 
 static void set_cursor(App *a, const char *name) {
-    for (size_t i = 0; i < a->n_entries; i++) {
-        if (strcmp(a->entries[i].name, name) == 0) {
-            a->cursor = (int)i;
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        if (strcmp(a->view->entries[i].name, name) == 0) {
+            a->view->cursor = (int)i;
         }
     }
 }
@@ -76,12 +76,23 @@ int main(void) {
     App a;
 
     assert(app_init(&a, &arena, root) == 0);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
     assert(strcmp(a.typed, root) == 0);
     assert(a.typed_len == strlen(root));
-    assert(a.history_len == 1);
-    assert(a.history_pos == 0);
-    assert(a.cursor == 0);
+    a.view->entries[0].selected = true;
+    app_new_tab(&a);
+    assert(a.n_tabs == 2 && !a.view->entries[0].selected);
+    app_enter_dir(&a, "sub");
+    app_select_tab(&a, 0);
+    assert(a.view->entries[0].selected && strcmp(a.view->cwd, root) == 0);
+    a.view->entries[0].selected = false;
+    app_select_tab(&a, 1);
+    assert(strcmp(a.view->cwd, sub) == 0);
+    app_close_tab(&a);
+    assert(a.n_tabs == 1);
+    assert(a.view->history_len == 1);
+    assert(a.view->history_pos == 0);
+    assert(a.view->cursor == 0);
     assert(a.dirty);
     assert(has_name(&a, "sub"));
     assert(has_name(&a, "visible.txt"));
@@ -89,41 +100,41 @@ int main(void) {
 
     app_begin_typed(&a, visible);
     app_go_typed(&a);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
     assert(has_name(&a, "visible.txt"));
     app_cancel_typed(&a);
 
     app_enter_dir(&a, "sub");
-    assert(strcmp(a.cwd, sub) == 0);
-    assert(a.history_len == 2);
-    assert(a.history_pos == 1);
+    assert(strcmp(a.view->cwd, sub) == 0);
+    assert(a.view->history_len == 2);
+    assert(a.view->history_pos == 1);
 
     app_back(&a);
-    assert(strcmp(a.cwd, root) == 0);
-    assert(a.history_pos == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
+    assert(a.view->history_pos == 0);
 
     app_forward(&a);
-    assert(strcmp(a.cwd, sub) == 0);
-    assert(a.history_pos == 1);
+    assert(strcmp(a.view->cwd, sub) == 0);
+    assert(a.view->history_pos == 1);
 
     app_go_up(&a);
-    assert(strcmp(a.cwd, root) == 0);
-    assert(a.history_pos == 2);
+    assert(strcmp(a.view->cwd, root) == 0);
+    assert(a.view->history_pos == 2);
 
     snprintf(a.typed, sizeof a.typed, "sub");
     a.typed_len = strlen(a.typed);
     a.typing = true;
     app_go_typed(&a);
-    assert(strcmp(a.cwd, sub) == 0);
+    assert(strcmp(a.view->cwd, sub) == 0);
     assert(!a.typing);
 
     app_begin_typed(&a, "/no/such/path");
     app_go_typed(&a);
-    assert(strcmp(a.cwd, sub) == 0);
+    assert(strcmp(a.view->cwd, sub) == 0);
     assert(a.status[0] != '\0');
     app_cancel_typed(&a);
     assert(!a.typing);
-    assert(strcmp(a.typed, a.cwd) == 0);
+    assert(strcmp(a.typed, a.view->cwd) == 0);
 
     app_begin_typed(&a, "");
     app_typed_codepoint(&a, 'a');
@@ -151,14 +162,14 @@ int main(void) {
 
     app_back(&a);
     app_toggle_hidden(&a);
-    assert(a.show_hidden);
+    assert(a.view->show_hidden);
     assert(has_name(&a, ".hidden"));
 
     app_set_sort(&a, SORT_SIZE);
-    assert(a.sort == SORT_SIZE);
+    assert(a.view->sort == SORT_SIZE);
 
     app_refresh(&a);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
     assert(a.status[0] == '\0');
 
     app_begin_mkdir(&a);
@@ -181,9 +192,9 @@ int main(void) {
     app_cancel_typed(&a);
     assert(!a.typing);
 
-    for (size_t i = 0; i < a.n_entries; i++) {
-        if (strcmp(a.entries[i].name, "new") == 0) {
-            a.cursor = (int)i;
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        if (strcmp(a.view->entries[i].name, "new") == 0) {
+            a.view->cursor = (int)i;
         }
     }
     app_begin_rename(&a);
@@ -208,25 +219,25 @@ int main(void) {
     assert(!a.typing);
     assert(has_name(&a, "f.t"));
 
-    for (size_t i = 0; i < a.n_entries; i++) {
-        if (strcmp(a.entries[i].name, "rnd") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        if (strcmp(a.view->entries[i].name, "rnd") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
     app_delete_targets(&a);
     assert(!has_name(&a, "rnd"));
 
-    for (size_t i = 0; i < a.n_entries; i++) {
-        if (strcmp(a.entries[i].name, "f.t") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        if (strcmp(a.view->entries[i].name, "f.t") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
-        a.entries[i].selected = false;
+        a.view->entries[i].selected = false;
     }
     app_delete_targets(&a);
     assert(!has_name(&a, "f.t"));
 
-    for (size_t i = 0; i < a.n_entries; i++) {
-        if (strcmp(a.entries[i].name, "visible.txt") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        if (strcmp(a.view->entries[i].name, "visible.txt") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
@@ -245,8 +256,8 @@ int main(void) {
     snprintf(inner, sizeof inner, "%s/inner.txt", sub);
     make_file(inner);
     app_refresh(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        if (strcmp(a.entries[i].name, "sub") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        if (strcmp(a.view->entries[i].name, "sub") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
@@ -296,7 +307,7 @@ int main(void) {
     snprintf(rootcopy2, sizeof rootcopy2, "%s/visible copy 2.txt", root);
     assert(unlink(rootcopy2) == 0);
     app_go_up(&a);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
 
     /* drag-move: capture + drop into sub; clipboard left untouched */
     set_cursor(&a, "visible.txt");
@@ -305,11 +316,11 @@ int main(void) {
     snprintf(dragme, sizeof dragme, "%s/dragme.txt", root);
     make_file(dragme);
     app_refresh(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        a.entries[i].selected = false;
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = false;
     }
     set_cursor(&a, "dragme.txt");
-    assert(app_drag_capture(&a, a.cursor) == 1);
+    assert(app_drag_capture(&a, a.view->cursor) == 1);
     char dst[PATH_MAX];
     snprintf(dst, sizeof dst, "%s/sub", root);
     app_drop_move(&a, dst);
@@ -329,23 +340,23 @@ int main(void) {
     snprintf(selffile, sizeof selffile, "%s/x.txt", selfd);
     make_file(selffile);
     app_refresh(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        a.entries[i].selected = false;
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = false;
     }
     set_cursor(&a, "selfd");
-    assert(app_drag_capture(&a, a.cursor) == 1);
+    assert(app_drag_capture(&a, a.view->cursor) == 1);
     app_drop_move(&a, selfd);
     wait_paste(&a);
     assert(access(selffile, F_OK) == 0);
     assert(unlink(selffile) == 0);
     assert(rmdir(selfd) == 0);
     app_refresh(&a);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
 
     app_open_path(&a, sub);
-    assert(strcmp(a.cwd, sub) == 0);
+    assert(strcmp(a.view->cwd, sub) == 0);
     app_open_path(&a, root);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
 
     /* drag capture from an absolute path (tree-originated), then drop-move */
     char srcdir[PATH_MAX];
@@ -380,29 +391,29 @@ int main(void) {
     snprintf(align, sizeof align, "%s/align.md", root);
     make_file(align);
     app_refresh(&a);
-    size_t full = a.n_entries;
+    size_t full = a.view->n_entries;
 
-    a.filtering = true;
-    snprintf(a.filter, sizeof a.filter, "al");
-    a.filter_len = 2;
+    a.view->filtering = true;
+    snprintf(a.view->filter, sizeof a.view->filter, "al");
+    a.view->filter_len = 2;
     app_refresh(&a);
-    assert(a.n_entries == 2);
-    assert(strcmp(a.entries[0].name, "align.md") == 0);
-    assert(strcmp(a.entries[1].name, "alpha.txt") == 0);
+    assert(a.view->n_entries == 2);
+    assert(strcmp(a.view->entries[0].name, "align.md") == 0);
+    assert(strcmp(a.view->entries[1].name, "alpha.txt") == 0);
 
     app_filter_clear(&a);
-    assert(!a.filtering);
-    assert(a.n_entries == full);
+    assert(!a.view->filtering);
+    assert(a.view->n_entries == full);
 
-    a.filtering = true;
-    snprintf(a.filter, sizeof a.filter, "al");
-    a.filter_len = 2;
+    a.view->filtering = true;
+    snprintf(a.view->filter, sizeof a.view->filter, "al");
+    a.view->filter_len = 2;
     app_refresh(&a);
-    assert(a.n_entries == 2);
+    assert(a.view->n_entries == 2);
     app_enter_dir(&a, "sub");
-    assert(!a.filtering);
+    assert(!a.view->filtering);
     app_go_up(&a);
-    assert(strcmp(a.cwd, root) == 0);
+    assert(strcmp(a.view->cwd, root) == 0);
     assert(unlink(alpha) == 0);
     assert(unlink(align) == 0);
 
@@ -411,13 +422,13 @@ int main(void) {
     snprintf(todel, sizeof todel, "%s/todel.txt", root);
     make_file(todel);
     app_refresh(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        a.entries[i].selected = false;
-        if (strcmp(a.entries[i].name, "todel.txt") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = false;
+        if (strcmp(a.view->entries[i].name, "todel.txt") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
-    a.cursor = (int)a.menu.target;
+    a.view->cursor = (int)a.menu.target;
     overlay_confirm_delete(&a);
     char earlier[PATH_MAX];
     snprintf(earlier, sizeof earlier, "%s/aaa", root);
@@ -483,16 +494,16 @@ int main(void) {
     make_file(m1);
     make_file(m2);
     app_refresh(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        a.entries[i].selected = false;
-        if (strcmp(a.entries[i].name, "m1.txt") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = false;
+        if (strcmp(a.view->entries[i].name, "m1.txt") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
     app_delete_targets(&a);
-    for (size_t i = 0; i < a.n_entries; i++) {
-        a.entries[i].selected = false;
-        if (strcmp(a.entries[i].name, "m2.txt") == 0) {
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = false;
+        if (strcmp(a.view->entries[i].name, "m2.txt") == 0) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
@@ -517,7 +528,7 @@ int main(void) {
     make_file(extern_new);
     app_auto_refresh(&a);
     assert(has_name(&a, "znewfile.txt"));
-    assert(a.cursor >= 0 && strcmp(a.entries[a.cursor].name, "keepme.txt") == 0);
+    assert(a.view->cursor >= 0 && strcmp(a.view->entries[a.view->cursor].name, "keepme.txt") == 0);
     assert(unlink(ar) == 0);
     assert(unlink(extern_new) == 0);
 
