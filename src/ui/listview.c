@@ -81,7 +81,7 @@ static size_t max_size(size_t a, size_t b) {
 
 static void clear_selection(App *app) {
     for (size_t i = 0; i < app->view->n_entries; i++) {
-        app->view->entries[i].selected = false;
+        view_entry(app->view, i)->selected = false;
     }
 }
 
@@ -138,16 +138,16 @@ void listview_emit(Batch *b, App *app) {
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->view->scroll_px;
         r2d_draw_rect(b, bx, y, bw, g_layout.row_h,
                       (i & 1u) ? COL_ROW_B : COL_ROW_A);
-        if (app->view->entries[i].type == ENTRY_DIR) {
+        if (view_entry(app->view, i)->type == ENTRY_DIR) {
             r2d_draw_rect(b, bx, y, 4.0f, g_layout.row_h, COL_DIR_BAR);
         }
-        if (app->view->entries[i].selected) {
+        if (view_entry(app->view, i)->selected) {
             r2d_draw_rect(b, bx, y, bw, g_layout.row_h, COL_SELECT);
         } else if (app->view->cursor >= 0 && (size_t)app->view->cursor == i) {
             r2d_draw_rect(b, bx, y, bw, g_layout.row_h, COL_CURSOR);
         }
         if (hover == (ptrdiff_t)i) {
-            bool drop = app->drag.active && app->view->entries[i].type == ENTRY_DIR;
+            bool drop = app->drag.active && view_entry(app->view, i)->type == ENTRY_DIR;
             r2d_draw_rect(b, bx, y, bw, g_layout.row_h,
                           drop ? COL_SELECT : COL_HOVER);
         }
@@ -401,9 +401,9 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
         size_t selected = 0;
         off_t sel_bytes = 0;
         for (size_t i = 0; i < app->view->n_entries; i++) {
-            if (app->view->entries[i].selected) {
+            if (view_entry(app->view, i)->selected) {
                 selected++;
-                sel_bytes += app->view->entries[i].size;
+                sel_bytes += view_entry(app->view, i)->size;
             }
         }
 
@@ -445,7 +445,7 @@ void listview_emit_rows(Batch *b, App *app, const Font *font) {
     size_t last = min_size(first + visible, app->view->n_entries);
 
     for (size_t i = first; i < last; i++) {
-        Entry *e = &app->view->entries[i];
+        Entry *e = view_entry(app->view, i);
         float y = g_layout.top + (float)i * g_layout.row_h - (float)app->view->scroll_px;
         float baseline = y + (g_layout.row_h - font->px) * 0.5f + font->ascent;
         uint32_t name_col = e->type == ENTRY_DIR ? COL_DIR_TEXT : COL_TEXT;
@@ -540,17 +540,17 @@ void listview_click(App *app, double mx, double my, bool shift, bool ctrl) {
 
     size_t i = (size_t)hit;
     if (ctrl) {
-        app->view->entries[i].selected = !app->view->entries[i].selected;
+        view_entry(app->view, i)->selected = !view_entry(app->view, i)->selected;
     } else if (shift && app->view->cursor >= 0) {
         clear_selection(app);
         size_t a = min_size(i, (size_t)app->view->cursor);
         size_t b = max_size(i, (size_t)app->view->cursor);
         for (size_t k = a; k <= b; k++) {
-            app->view->entries[k].selected = true;
+            view_entry(app->view, k)->selected = true;
         }
     } else {
         clear_selection(app);
-        app->view->entries[i].selected = true;
+        view_entry(app->view, i)->selected = true;
     }
 
     app->view->cursor = (int)i;
@@ -564,7 +564,7 @@ void listview_activate(App *app, size_t i) {
         return;
     }
 
-    Entry *e = &app->view->entries[i];
+    Entry *e = view_entry(app->view, i);
     if (e->type == ENTRY_DIR) {
         app_enter_dir(app, e->name);
     } else {

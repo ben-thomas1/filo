@@ -259,8 +259,8 @@ static void drop_at(double mx, double my) {
         app_add_drag_to_favourites(&app);
     } else if (tree_target_path(&tree, mx, my, dest)) {
         app_drop_move(&app, dest);
-    } else if (over >= 0 && app.view->entries[over].type == ENTRY_DIR) {
-        path_join(dest, app.view->cwd, app.view->entries[over].name);
+    } else if (over >= 0 && view_entry(app.view, over)->type == ENTRY_DIR) {
+        path_join(dest, app.view->cwd, view_entry(app.view, over)->name);
         app_drop_move(&app, dest);
     } else if (listview_button_hit(&app, mx, my) == LIST_BUTTON_UP) {
         path_parent(dest, app.view->cwd);
@@ -427,7 +427,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     ptrdiff_t hit = listview_hit(&app, mx, my);
     if (hit >= 0 && app.props.open) {
         char path[PATH_MAX];
-        path_join(path, app.view->cwd, app.view->entries[hit].name);
+        path_join(path, app.view->cwd, view_entry(app.view, hit)->name);
         app_show_path_properties(&app, path);
     }
     bool shift = (mods & GLFW_MOD_SHIFT) != 0;
@@ -456,7 +456,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     app.drag.origin = hit;
     app.drag.press_x = mx;
     app.drag.press_y = my;
-    if (!shift && !ctrl && app.view->entries[hit].selected) {
+    if (!shift && !ctrl && view_entry(app.view, hit)->selected) {
         app_update_selection_properties(&app);
         app.drag.collapse_on_release = true;  // keep selection for a possible multi-drag
     } else {

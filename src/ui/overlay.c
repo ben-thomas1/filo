@@ -86,7 +86,7 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
         rows[n++] = (MenuRow){ MI_RENAME, "Rename" };
         rows[n++] = (MenuRow){ MI_DELETE, "Delete" };
         if (app->menu.target >= 0 && (size_t)app->menu.target < app->view->n_entries &&
-            app->view->entries[app->menu.target].type == ENTRY_DIR) {
+            view_entry(app->view, app->menu.target)->type == ENTRY_DIR) {
             rows[n++] = (MenuRow){ MI_ADD_FAV, "Add to Favourites" };
         }
         rows[n++] = (MenuRow){ MI_PROPERTIES, "Properties" };
@@ -268,8 +268,8 @@ static bool consume_menu_click(App *app, double mx, double my) {
         char directory[PATH_MAX];
         const char *path = app->view->cwd;
         ptrdiff_t i = app->menu.target;
-        if (i >= 0 && (size_t)i < app->view->n_entries && app->view->entries[i].type == ENTRY_DIR) {
-            path_join(directory, path, app->view->entries[i].name);
+        if (i >= 0 && (size_t)i < app->view->n_entries && view_entry(app->view, i)->type == ENTRY_DIR) {
+            path_join(directory, path, view_entry(app->view, i)->name);
             path = directory;
         }
         overlay_close(app);
@@ -311,7 +311,7 @@ static bool consume_menu_click(App *app, double mx, double my) {
         break;
     case MI_ADD_FAV: {
         char p[PATH_MAX];
-        path_join(p, app->view->cwd, app->view->entries[app->menu.target].name);
+        path_join(p, app->view->cwd, view_entry(app->view, app->menu.target)->name);
         favourites_add(&favourites, p);
         overlay_close(app);
         break;

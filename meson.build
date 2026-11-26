@@ -11,6 +11,16 @@ if host_machine.system() == 'darwin'
 endif
 
 cc = meson.get_compiler('c')
+target_options = []
+if get_option('buildtype') == 'release'
+  cpu = host_machine.cpu_family()
+  if cpu in ['aarch64', 'arm']
+    add_project_arguments('-mcpu=native', language: 'c')
+  elif cpu in ['x86_64', 'x86']
+    add_project_arguments('-march=native', language: 'c')
+  endif
+  target_options += ['b_lto=true']
+endif
 m = cc.find_library('m', required: false)
 threads = dependency('threads')
 png = dependency('libpng', required: false)
@@ -49,6 +59,7 @@ core_sources = files(
 
 filo_core = static_library('filo_core',
   core_sources,
+  override_options: target_options,
   c_args: ['--embed-dir=' + (meson.current_source_dir() / 'third_party')],
   include_directories: [src_inc, third_party_inc],
   dependencies: [m, threads] + image_deps,
@@ -73,6 +84,7 @@ executable('filo',
   'src/gfx/vk_context.c',
   'src/gfx/vk_pipeline.c',
   spvs,
+  override_options: target_options,
   c_args: ['--embed-dir=' + meson.current_build_dir()],
   dependencies: [filo_core_dep, glfw, vk],
   install: true,
@@ -81,6 +93,7 @@ executable('filo',
 foreach name : ['path', 'dir', 'ops', 'info', 'tree', 'fuzzy', 'watch',
                 'favourites', 'app', 'renderer2d', 'listview', 'text']
   suite_exe = executable('test_' + name, 'tests/test_' + name + '.c',
+    override_options: target_options,
     dependencies: filo_core_dep)
   test(name, suite_exe)
 endforeach

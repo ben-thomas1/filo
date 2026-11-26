@@ -19,7 +19,7 @@ static void make_file(const char *path) {
 
 static size_t index_of(const App *a, const char *name) {
     for (size_t i = 0; i < a->view->n_entries; i++) {
-        if (strcmp(a->view->entries[i].name, name) == 0) {
+        if (strcmp(view_entry(a->view, i)->name, name) == 0) {
             return i;
         }
     }
@@ -29,7 +29,7 @@ static size_t index_of(const App *a, const char *name) {
 static size_t selected_count(const App *a) {
     size_t n = 0;
     for (size_t i = 0; i < a->view->n_entries; i++) {
-        n += a->view->entries[i].selected ? 1u : 0u;
+        n += view_entry(a->view, i)->selected ? 1u : 0u;
     }
     return n;
 }
@@ -91,7 +91,7 @@ int main(void) {
 
     listview_click(&a, 1.0, 15.0, false, false);
     assert(a.view->cursor == 1);
-    assert(a.view->entries[1].selected);
+    assert(view_entry(a.view, 1)->selected);
     assert(selected_count(&a) == 1);
 
     listview_click(&a, 1.0, 25.0, true, false);
@@ -99,7 +99,7 @@ int main(void) {
     assert(selected_count(&a) == 2);
 
     listview_click(&a, 1.0, 15.0, false, true);
-    assert(!a.view->entries[1].selected);
+    assert(!view_entry(a.view, 1)->selected);
     assert(selected_count(&a) == 1);
 
     listview_scroll(&a, -100.0);

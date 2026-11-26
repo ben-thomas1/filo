@@ -95,6 +95,11 @@ typedef struct {
 enum { MAX_TABS = 12 };
 
 typedef struct {
+    Entry *entry;
+    int score;
+} FilterMatch;
+
+typedef struct {
     Arena *arena;
     Arena owned_arena;
     char cwd[PATH_MAX];
@@ -105,7 +110,9 @@ typedef struct {
     int history_len;
     int history_pos;
 
-    Entry *entries;
+    Entry *listing;
+    size_t listing_count;
+    FilterMatch *matches;
     size_t n_entries;
 
     size_t scroll_px;
@@ -114,6 +121,10 @@ typedef struct {
     bool show_hidden;
 
 } DirectoryView;
+
+static inline Entry *view_entry(const DirectoryView *view, size_t row) {
+    return view->filter_len ? view->matches[row].entry : &view->listing[row];
+}
 
 typedef struct {
     DirectoryView initial_view;
