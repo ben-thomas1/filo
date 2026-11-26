@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+[[nodiscard]] int platform_open_terminal(const char *directory);
 [[nodiscard]] int platform_open_file(const char *path);
 const char **platform_vk_instance_extensions(uint32_t *n);
 const char **platform_vk_device_extensions(uint32_t *n);

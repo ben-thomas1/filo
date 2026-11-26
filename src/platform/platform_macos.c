@@ -15,6 +15,14 @@ extern char **environ;
 static const char *INST_EXTS[] = { "VK_KHR_portability_enumeration" };
 static const char *DEV_EXTS[] = { "VK_KHR_portability_subset" };
 
+int platform_open_terminal(const char *directory) {
+    char *argv[] = { "open", "-a", "Terminal", (char *)directory, NULL };
+    pid_t pid;
+    int rc = posix_spawn(&pid, "/usr/bin/open", NULL, NULL, argv, environ);
+    if (rc) { errno = rc; return -1; }
+    return 0;
+}
+
 int platform_open_file(const char *path) {
     char *argv[] = { "open", (char *)path, NULL };
     pid_t pid;

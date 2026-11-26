@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "platform/platform.h"
 
 #include <errno.h>
@@ -9,6 +10,26 @@
 #include <unistd.h>
 
 extern char **environ;
+
+int platform_open_terminal(const char *directory) {
+    posix_spawn_file_actions_t actions;
+    int rc = posix_spawn_file_actions_init(&actions);
+    if (rc) { errno = rc; return -1; }
+    rc = posix_spawn_file_actions_addchdir_np(&actions, directory);
+    if (!rc) {
+        const char *programs[] = { getenv("TERMINAL"), "x-terminal-emulator", "gnome-terminal", "konsole", "xterm" };
+        rc = ENOENT;
+        for (size_t i = 0; i < sizeof programs / sizeof programs[0] && rc == ENOENT; i++) {
+            if (!programs[i] || !programs[i][0]) { continue; }
+            char *argv[] = { (char *)programs[i], NULL };
+            pid_t pid;
+            rc = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+        }
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc) { errno = rc; return -1; }
+    return 0;
+}
 
 int platform_open_file(const char *path) {
     char *argv[] = { "xdg-open", (char *)path, NULL };

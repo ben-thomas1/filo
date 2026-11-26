@@ -1,6 +1,9 @@
 #include "ui/overlay.h"
 
 #include "fs/path.h"
+#include "platform/platform.h"
+
+#include <errno.h>
 #include "ui/favourites.h"
 #include "ui/listview.h"
 
@@ -44,6 +47,7 @@ enum {
 };
 
 typedef enum {
+    MI_TERMINAL,
     MI_SPLIT, MI_COPY_OTHER, MI_MOVE_OTHER,
     MI_CUT,
     MI_COPY,
@@ -61,7 +65,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 12
+#define MENU_MAX_ROWS 13
 
 typedef struct {
     float x, y, w, h;
@@ -89,6 +93,7 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     }
     rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
     rows[n++] = (MenuRow){ MI_NEW_FILE, "New File" };
+    rows[n++] = (MenuRow){ MI_TERMINAL, "Open terminal here" };
     rows[n++] = (MenuRow){ MI_SPLIT, app->other ? "Close split" : "Split view" };
     if (app->other && app->menu.has_target) {
         rows[n++] = (MenuRow){ MI_COPY_OTHER, "Copy to other pane" };
@@ -247,6 +252,18 @@ static bool consume_menu_click(App *app, double mx, double my) {
     }
 
     switch (rows[idx].action) {
+    case MI_TERMINAL: {
+        char directory[PATH_MAX];
+        const char *path = app->view->cwd;
+        ptrdiff_t i = app->menu.target;
+        if (i >= 0 && (size_t)i < app->view->n_entries && app->view->entries[i].type == ENTRY_DIR) {
+            path_join(directory, path, app->view->entries[i].name);
+            path = directory;
+        }
+        overlay_close(app);
+        if (platform_open_terminal(path) != 0) { app_set_status(app, "Terminal: %s", strerror(errno)); }
+        break;
+    }
     case MI_SPLIT:
         overlay_close(app);
         app_toggle_split(app);
