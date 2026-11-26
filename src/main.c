@@ -64,15 +64,22 @@ int main(int argc, char **argv) {
 
     app.dirty = true;
     bool prev_busy = false;
+    int exit_code = 0;
     while (!glfwWindowShouldClose(vk.window)) {
         watch_poll(&app);
         bool busy = app_props_scanning(&app) || app_paste_active(&app);
         if (app.dirty || busy || prev_busy) {
-            render_frame(&vk);
             app.dirty = false;
+            if (render_frame(&vk) != 0) {
+                exit_code = 1;
+                break;
+            }
         }
         prev_busy = busy;
 
+        if (glfwWindowShouldClose(vk.window) || app.dirty) {
+            continue;
+        }
         if (busy) {
             glfwWaitEventsTimeout(0.05);
         } else {
@@ -82,8 +89,12 @@ int main(int argc, char **argv) {
 
     watch_shutdown();
     tree_free(&tree);
+    free(app.confirm.names);
+    if (vkDeviceWaitIdle(vk.device) != VK_SUCCESS) {
+        exit_code = 1;
+    }
     vk_pipeline_destroy(&pipeline, &vk);
     vk_context_destroy(&vk);
     arena_destroy(&arena);
-    return 0;
+    return exit_code;
 }

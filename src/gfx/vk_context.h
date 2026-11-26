@@ -43,8 +43,7 @@ typedef struct {
 void vk_context_set_pipeline(VkContext *c, VkPipeline2D *pipeline);
 void vk_context_set_font(VkContext *c, const Font *font);
 void vk_context_destroy(VkContext *c);
-void recreate_swapchain(VkContext *c);
-void render_frame(VkContext *c);
+[[nodiscard]] int render_frame(VkContext *c);
 void watch_poll(App *app);
 void watch_shutdown(void);
 

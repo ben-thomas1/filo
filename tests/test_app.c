@@ -2,6 +2,7 @@
 #include "fs/ops.h"
 #include "ui/app.h"
 #include "ui/favourites.h"
+#include "ui/overlay.h"
 
 #include <assert.h>
 #include <fcntl.h>
@@ -85,6 +86,12 @@ int main(void) {
     assert(has_name(&a, "sub"));
     assert(has_name(&a, "visible.txt"));
     assert(!has_name(&a, ".hidden"));
+
+    app_begin_typed(&a, visible);
+    app_go_typed(&a);
+    assert(strcmp(a.cwd, root) == 0);
+    assert(has_name(&a, "visible.txt"));
+    app_cancel_typed(&a);
 
     app_enter_dir(&a, "sub");
     assert(strcmp(a.cwd, sub) == 0);
@@ -400,7 +407,14 @@ int main(void) {
             a.menu.target = (ptrdiff_t)i;
         }
     }
-    app_delete_targets(&a);
+    a.cursor = (int)a.menu.target;
+    overlay_confirm_delete(&a);
+    char earlier[PATH_MAX];
+    snprintf(earlier, sizeof earlier, "%s/aaa", root);
+    make_file(earlier);
+    app_auto_refresh(&a);
+    overlay_confirm(&a);
+    assert(unlink(earlier) == 0);
     assert(!has_name(&a, "todel.txt"));
     assert(access(todel, F_OK) != 0);
     char trashed[PATH_MAX];

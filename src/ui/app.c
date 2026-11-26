@@ -209,6 +209,10 @@ static void app_commit_name(App *a) {
 
     int rc;
     if (a->input_mode == INPUT_RENAME) {
+        if (strcmp(a->typed, a->rename_from) == 0) {
+            app_cancel_typed(a);
+            return;
+        }
         char from[PATH_MAX];
         path_join(from, a->cwd, a->rename_from);
         rc = fs_rename(from, target);
@@ -561,11 +565,11 @@ void app_undo(App *a) {
     }
 }
 
-static void trash_one(App *a, const char *trash, const char *name, UndoMove *moves,
+static void trash_one(const char *dir, const char *trash, const char *name, UndoMove *moves,
                       size_t *nm, char err[PATH_MAX]) {
     char from[PATH_MAX];
     char dst[PATH_MAX];
-    path_join(from, a->cwd, name);
+    path_join(from, dir, name);
     fs_unique_path(trash, name, dst);
     if (fs_move(from, dst) == 0) {
         snprintf(moves[*nm].from, PATH_MAX, "%s", from);
@@ -576,41 +580,74 @@ static void trash_one(App *a, const char *trash, const char *name, UndoMove *mov
     }
 }
 
-void app_delete_targets(App *a) {
-    if (!a) {
-        return;
+bool app_capture_delete_targets(App *a, ptrdiff_t target) {
+    ConfirmDialog *dialog = &a->confirm;
+    free(dialog->names);
+    *dialog = (ConfirmDialog){};
+    size_t selected = 0;
+    size_t bytes = 0;
+    for (size_t i = 0; i < a->n_entries; i++) {
+        if (a->entries[i].selected) {
+            selected++;
+            bytes += strlen(a->entries[i].name) + 1;
+        }
     }
 
+    if (!selected && (target < 0 || (size_t)target >= a->n_entries)) {
+        return false;
+    }
+    if (!selected) {
+        bytes = strlen(a->entries[target].name) + 1;
+    }
+    dialog->names = malloc(bytes);
+    if (!dialog->names) {
+        app_set_status(a, "Out of memory");
+        return false;
+    }
+    copy_path(dialog->source_dir, a->cwd);
+    if (selected) {
+        char *next = dialog->names;
+        for (size_t i = 0; i < a->n_entries; i++) {
+            if (a->entries[i].selected) {
+                next = stpcpy(next, a->entries[i].name) + 1;
+            }
+        }
+        dialog->n = selected;
+    } else {
+        memcpy(dialog->names, a->entries[target].name, bytes);
+        dialog->n = 1;
+    }
+    return true;
+}
+
+void app_delete_targets(App *a) {
+    if (!a || (!a->confirm.names && !app_capture_delete_targets(a, a->menu.target))) {
+        return;
+    }
+    ConfirmDialog targets = a->confirm;
+    a->confirm = (ConfirmDialog){};
     char trash[PATH_MAX];
     resolve_trash_dir(trash);
     if (fs_mkdirs(trash) != 0) {
         app_set_status(a, "trash: %s", strerror(errno));
+        free(targets.names);
         return;
     }
-
-    size_t selected = 0;
-    for (size_t i = 0; i < a->n_entries; i++) {
-        selected += a->entries[i].selected ? 1u : 0u;
-    }
-
-    size_t cap = selected > 0 ? selected : 1;
-    UndoMove *moves = malloc(cap * sizeof *moves);
+    UndoMove *moves = malloc(targets.n * sizeof *moves);
     if (!moves) {
+        free(targets.names);
         app_set_status(a, "Out of memory");
         return;
     }
 
     size_t nm = 0;
     char err[PATH_MAX] = { 0 };
-    if (selected > 0) {
-        for (size_t i = 0; i < a->n_entries; i++) {
-            if (a->entries[i].selected) {
-                trash_one(a, trash, a->entries[i].name, moves, &nm, err);
-            }
-        }
-    } else if (a->menu.target >= 0 && (size_t)a->menu.target < a->n_entries) {
-        trash_one(a, trash, a->entries[a->menu.target].name, moves, &nm, err);
+    const char *name = targets.names;
+    for (size_t i = 0; i < targets.n; i++) {
+        trash_one(targets.source_dir, trash, name, moves, &nm, err);
+        name += strlen(name) + 1;
     }
+    free(targets.names);
 
     undo_push(a, moves, nm);
     free(moves);

@@ -27,6 +27,9 @@ typedef struct {
 typedef struct {
     bool open;
     char message[PATH_MAX];
+    char source_dir[PATH_MAX];
+    char *names;
+    size_t n;
 } ConfirmDialog;
 
 typedef struct DirScan DirScan;
@@ -133,6 +136,7 @@ void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);
 void app_begin_newfile(App *a);
 void app_delete_targets(App *a);
+bool app_capture_delete_targets(App *a, ptrdiff_t target);
 void app_undo(App *a);
 bool app_can_undo(const App *a);
 void app_show_properties(App *a);

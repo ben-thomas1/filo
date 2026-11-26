@@ -5,6 +5,7 @@
 #include "ui/listview.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -158,44 +159,24 @@ static void dialog_buttons(Rect dlg, Rect *delete_btn, Rect *cancel_btn) {
     *delete_btn = (Rect){ cancel_btn->x - DLG_PAD - DLG_BTN_W, by, DLG_BTN_W, DLG_BTN_H };
 }
 
-static void build_confirm_message(const App *app, char out[PATH_MAX]) {
-    size_t sel = 0;
-    bool has_dir = false;
-    for (size_t i = 0; i < app->n_entries; i++) {
-        if (app->entries[i].selected) {
-            sel++;
-            has_dir |= app->entries[i].type == ENTRY_DIR;
-        }
+static void confirm_delete(App *app, ptrdiff_t target) {
+    if (!app_capture_delete_targets(app, target)) {
+        return;
     }
-
-    (void)has_dir;
-    if (sel > 0) {
-        snprintf(out, PATH_MAX, "Move %zu item%s to Trash?", sel, sel == 1 ? "" : "s");
-    } else if (app->menu.target >= 0 && (size_t)app->menu.target < app->n_entries) {
-        const Entry *e = &app->entries[app->menu.target];
-        snprintf(out, PATH_MAX, "Move '%s' to Trash?", e->name);
+    ConfirmDialog *dialog = &app->confirm;
+    if (dialog->n == 1) {
+        snprintf(dialog->message, sizeof dialog->message, "Move '%s' to Trash?", dialog->names);
     } else {
-        snprintf(out, PATH_MAX, "Move to Trash?");
+        snprintf(dialog->message, sizeof dialog->message, "Move %zu items to Trash?", dialog->n);
     }
+    dialog->open = true;
+    app->dirty = true;
 }
 
 void overlay_confirm_delete(App *app) {
-    if (!app || app->n_entries == 0) {
-        return;
+    if (app) {
+        confirm_delete(app, app->cursor);
     }
-    size_t sel = 0;
-    for (size_t i = 0; i < app->n_entries; i++) {
-        sel += app->entries[i].selected ? 1u : 0u;
-    }
-    if (sel == 0) {
-        if (app->cursor < 0) {
-            return;
-        }
-        app->menu.target = app->cursor;
-    }
-    build_confirm_message(app, app->confirm.message);
-    app->confirm.open = true;
-    app->dirty = true;
 }
 
 bool overlay_active(const App *app) {
@@ -213,7 +194,8 @@ void overlay_open_menu(App *app, double mx, double my) {
     app->menu.y = (float)my;
     app->menu.target = hit;
     app->menu.has_target = hit >= 0;
-    app->confirm.open = false;
+    free(app->confirm.names);
+    app->confirm = (ConfirmDialog){};
     if (hit >= 0) {
         app->cursor = (int)hit;
     }
@@ -226,7 +208,8 @@ void overlay_close(App *app) {
     }
 
     app->menu.open = false;
-    app->confirm.open = false;
+    free(app->confirm.names);
+    app->confirm = (ConfirmDialog){};
     if (app->props.open) {
         app_close_properties(app);
     }
@@ -238,7 +221,6 @@ void overlay_confirm(App *app) {
         return;
     }
 
-    app->confirm.open = false;
     app_delete_targets(app);
 }
 
@@ -291,9 +273,7 @@ static bool consume_menu_click(App *app, double mx, double my) {
         break;
     case MI_DELETE:
         app->menu.open = false;
-        build_confirm_message(app, app->confirm.message);
-        app->confirm.open = true;
-        app->dirty = true;
+        confirm_delete(app, app->menu.target);
         break;
     case MI_NEW_FOLDER:
         overlay_close(app);

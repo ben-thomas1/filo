@@ -903,27 +903,35 @@ void vk_context_set_font(VkContext *c, const Font *font) {
     }
 }
 
-void recreate_swapchain(VkContext *c) {
+static int recreate_swapchain(VkContext *c) {
     int w = 0;
     int h = 0;
     glfwGetFramebufferSize(c->window, &w, &h);
     while (w == 0 || h == 0) {
+        if (glfwWindowShouldClose(c->window)) {
+            return 0;
+        }
         glfwWaitEvents();
         glfwGetFramebufferSize(c->window, &w, &h);
     }
 
-    vkDeviceWaitIdle(c->device);
+    if (!vk_ok(vkDeviceWaitIdle(c->device), "vkDeviceWaitIdle")) {
+        return -1;
+    }
     destroy_swapchain_objects(c);
-    (void)create_swapchain(c);
+    if (create_swapchain(c) != 0) {
+        return -1;
+    }
     if (c->pipeline) {
         vk_pipeline_destroy(c->pipeline, c);
-        (void)vk_pipeline_init(c->pipeline, c);
-        if (c->font) {
-            (void)vk_pipeline_upload_font(c->pipeline, c, c->font);
+        if (vk_pipeline_init(c->pipeline, c) != 0 ||
+            (c->font && vk_pipeline_upload_font(c->pipeline, c, c->font) != 0)) {
+            return -1;
         }
     }
     c->framebuffer_resized = false;
     app.dirty = true;
+    return 0;
 }
 
 static struct {
@@ -985,20 +993,22 @@ void watch_shutdown(void) {
     watch_stop();
 }
 
-void render_frame(VkContext *c) {
+int render_frame(VkContext *c) {
     uint32_t f = c->frame;
-    vkWaitForFences(c->device, 1, &c->in_flight[f], VK_TRUE, UINT64_MAX);
+    if (!vk_ok(vkWaitForFences(c->device, 1, &c->in_flight[f], VK_TRUE, UINT64_MAX),
+               "vkWaitForFences")) {
+        return -1;
+    }
 
     uint32_t img = 0;
     VkResult r = vkAcquireNextImageKHR(c->device, c->swapchain, UINT64_MAX,
                                        c->image_available[f], VK_NULL_HANDLE, &img);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-        recreate_swapchain(c);
-        return;
+        return recreate_swapchain(c);
     }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
         (void)vk_ok(r, "vkAcquireNextImageKHR");
-        return;
+        return -1;
     }
 
     uint32_t vertex_count = 0;
@@ -1017,11 +1027,12 @@ void render_frame(VkContext *c) {
         }
         vertex_count = r2d_end(&b);
     }
+    app.dirty = false;
 
-    vkResetFences(c->device, 1, &c->in_flight[f]);
-    vkResetCommandBuffer(c->cmd[f], 0);
-    if (record_commands(c, f, img, vertex_count) != 0) {
-        return;
+    if (!vk_ok(vkResetCommandBuffer(c->cmd[f], 0), "vkResetCommandBuffer") ||
+        record_commands(c, f, img, vertex_count) != 0 ||
+        !vk_ok(vkResetFences(c->device, 1, &c->in_flight[f]), "vkResetFences")) {
+        return -1;
     }
 
     VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1036,7 +1047,7 @@ void render_frame(VkContext *c) {
         .pSignalSemaphores = &c->render_finished[f],
     };
     if (!vk_ok(vkQueueSubmit(c->queue, 1, &si, c->in_flight[f]), "vkQueueSubmit")) {
-        return;
+        return -1;
     }
 
     VkPresentInfoKHR pi = {
@@ -1048,13 +1059,16 @@ void render_frame(VkContext *c) {
         .pImageIndices = &img,
     };
     r = vkQueuePresentKHR(c->queue, &pi);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR || c->framebuffer_resized) {
-        recreate_swapchain(c);
-    } else {
-        (void)vk_ok(r, "vkQueuePresentKHR");
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR ||
+        (r == VK_SUCCESS && c->framebuffer_resized)) {
+        return recreate_swapchain(c);
+    }
+    if (!vk_ok(r, "vkQueuePresentKHR")) {
+        return -1;
     }
 
     c->frame = (f + 1) % MAX_FRAMES_IN_FLIGHT;
+    return 0;
 }
 
 void vk_context_destroy(VkContext *c) {

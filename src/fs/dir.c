@@ -113,22 +113,26 @@ int list_dir(Arena *arena, const char *path, SortMode sort, bool show_hidden,
         return -1;
     }
 
-    arena_reset(arena);
-    *out = NULL;
-    *out_n = 0;
-
     DIR *d = opendir(path);
     if (!d) {
         return -1;
     }
 
     size_t n = 0;
+    errno = 0;
     for (struct dirent *e; (e = readdir(d));) {
         if (!skip_entry(e->d_name, show_hidden)) {
             n++;
         }
     }
 
+    if (errno != 0) {
+        int err = errno;
+        closedir(d);
+        errno = err;
+        return -1;
+    }
+    arena_reset(arena);
     Entry *entries = NULL;
     if (n > 0) {
         entries = arena_alloc(arena, n * sizeof *entries, alignof(Entry));
@@ -143,13 +147,10 @@ int list_dir(Arena *arena, const char *path, SortMode sort, bool show_hidden,
         entries[i++] = make_entry(arena, path, e);
     }
 
-    int saved_errno = errno;
-    if (closedir(d) != 0 && i == 0) {
-        return -1;
+    closedir(d);
+    if (i > 1) {
+        sort_entries(entries, i, sort);
     }
-    errno = saved_errno;
-
-    sort_entries(entries, i, sort);
     *out = entries;
     *out_n = i;
     return 0;

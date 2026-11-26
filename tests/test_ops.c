@@ -69,6 +69,12 @@ int main(void) {
     assert(fs_touch(touched) == 0);
     assert(exists(touched));
     assert(!is_dir(touched));
+    char conflict[PATH_MAX];
+    path_join(conflict, root, "conflict");
+    make_file(conflict);
+    assert(fs_rename(conflict, touched) == -1 && errno == EEXIST);
+    assert(exists(conflict));
+    assert(unlink(conflict) == 0);
     assert(fs_touch(touched) == -1);
 
     /* fs_remove_recursive on a single file */
@@ -110,6 +116,22 @@ int main(void) {
     path_join(check, cdst, "s/g.txt");
     assert(exists(check));
     assert(exists(cfile)); /* source still present */
+
+    char alias[PATH_MAX];
+    path_join(alias, root, "alias");
+    assert(symlink(csub, alias) == 0);
+    path_join(check, alias, "nested-copy");
+    assert(fs_copy_recursive(ctree, check) == -1 && errno == EINVAL);
+    assert(!exists(check));
+    assert(unlink(alias) == 0);
+
+    char fifo[PATH_MAX];
+    path_join(fifo, ctree, "pipe");
+    assert(mkfifo(fifo, 0600) == 0);
+    path_join(check, root, "unsupported");
+    assert(fs_copy_recursive(ctree, check) == -1 && errno == ENOTSUP);
+    assert(exists(fifo));
+    assert(!exists(check));
 
     /* fs_move within a dir: source gone, dest present */
     char msrc[PATH_MAX];

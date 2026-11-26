@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "fs/ops.h"
 
 #include "fs/path.h"
@@ -7,6 +10,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -43,7 +47,11 @@ int fs_touch(const char *path) {
 }
 
 int fs_rename(const char *old_path, const char *new_path) {
-    return rename(old_path, new_path);
+#if defined(__APPLE__)
+    return renamex_np(old_path, new_path, RENAME_EXCL);
+#else
+    return renameat2(AT_FDCWD, old_path, AT_FDCWD, new_path, RENAME_NOREPLACE);
+#endif
 }
 
 int fs_remove_recursive(const char *path) {
@@ -108,14 +116,20 @@ static int copy_file(const char *src, const char *dst, mode_t mode) {
         rc = -1;
     }
 done:
-    if (close(out) != 0) {
+    int err = errno;
+    if (close(out) != 0 && rc == 0) {
+        err = errno;
         rc = -1;
     }
     close(in);
+    if (rc != 0) {
+        unlink(dst);
+        errno = err;
+    }
     return rc;
 }
 
-int fs_copy_recursive(const char *src, const char *dst) {
+static int copy_entry(const char *src, const char *dst, bool top) {
     struct stat st;
     if (lstat(src, &st) != 0) {
         return -1;
@@ -132,29 +146,75 @@ int fs_copy_recursive(const char *src, const char *dst) {
     }
 
     if (S_ISDIR(st.st_mode)) {
-        if (mkdir(dst, st.st_mode & 0777) != 0 && errno != EEXIST) {
-            return -1;
+        if (top) {
+            char parent[PATH_MAX], dest[PATH_MAX];
+            if (strlen(dst) >= sizeof dest) {
+                errno = ENAMETOOLONG;
+                return -1;
+            }
+            strcpy(dest, dst);
+            char *slash = strrchr(dest, '/');
+            if (slash) {
+                *slash = '\0';
+            }
+            const char *dir = !slash ? "." : slash == dest ? "/" : dest;
+            if (!realpath(dir, parent)) {
+                return -1;
+            }
+            for (;;) {
+                struct stat ancestor;
+                if (stat(parent, &ancestor) != 0) {
+                    return -1;
+                }
+                if (st.st_dev == ancestor.st_dev && st.st_ino == ancestor.st_ino) {
+                    errno = EINVAL;
+                    return -1;
+                }
+                if (strcmp(parent, "/") == 0) {
+                    break;
+                }
+                slash = strrchr(parent, '/');
+                slash[slash == parent ? 1 : 0] = '\0';
+            }
         }
         DIR *d = opendir(src);
         if (!d) {
             return -1;
         }
-        struct dirent *e;
+        if (mkdir(dst, st.st_mode & 0777) != 0) {
+            int err = errno;
+            closedir(d);
+            errno = err;
+            return -1;
+        }
         int rc = 0;
-        while ((e = readdir(d))) {
+        struct dirent *e;
+        while (rc == 0) {
+            errno = 0;
+            e = readdir(d);
+            if (!e) {
+                rc = errno == 0 ? 0 : -1;
+                break;
+            }
             if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) {
                 continue;
             }
             char cs[PATH_MAX];
             char cd[PATH_MAX];
-            path_join(cs, src, e->d_name);
-            path_join(cd, dst, e->d_name);
-            if (fs_copy_recursive(cs, cd) != 0) {
+            if (snprintf(cs, sizeof cs, "%s/%s", src, e->d_name) >= PATH_MAX ||
+                snprintf(cd, sizeof cd, "%s/%s", dst, e->d_name) >= PATH_MAX) {
+                errno = ENAMETOOLONG;
                 rc = -1;
                 break;
             }
+            rc = copy_entry(cs, cd, false);
         }
+        int err = errno;
         closedir(d);
+        if (rc != 0) {
+            (void)fs_remove_recursive(dst);
+            errno = err;
+        }
         return rc;
     }
 
@@ -162,11 +222,16 @@ int fs_copy_recursive(const char *src, const char *dst) {
         return copy_file(src, dst, st.st_mode);
     }
 
-    return 0;  // skip fifo/socket/device
+    errno = ENOTSUP;
+    return -1;
+}
+
+int fs_copy_recursive(const char *src, const char *dst) {
+    return copy_entry(src, dst, true);
 }
 
 int fs_move(const char *src, const char *dst) {
-    if (rename(src, dst) == 0) {
+    if (fs_rename(src, dst) == 0) {
         return 0;
     }
     if (errno != EXDEV) {

@@ -43,7 +43,7 @@ struct DirWatch {
 };
 
 DirWatch *platform_dirwatch_open(const char *path) {
-    int ifd = inotify_init1(IN_CLOEXEC);
+    int ifd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (ifd < 0) {
         return NULL;
     }
@@ -87,10 +87,7 @@ bool platform_dirwatch_wait(DirWatch *w) {
     }
     if (fds[0].revents & POLLIN) {
         char buf[4096];
-        while (read(w->ifd, buf, sizeof buf) > 0) {
-            // drain queued events
-        }
-        return true;
+        return read(w->ifd, buf, sizeof buf) > 0;
     }
     return false;
 }

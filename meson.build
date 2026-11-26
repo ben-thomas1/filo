@@ -68,6 +68,7 @@ executable('filo',
   spvs,
   c_args: ['--embed-dir=' + meson.current_build_dir()],
   dependencies: [filo_core_dep, glfw, vk],
+  install: true,
 )
 
 test_path = executable('test_path',
