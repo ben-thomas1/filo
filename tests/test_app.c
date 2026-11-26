@@ -297,6 +297,15 @@ int main(void) {
     assert(a.props.open && a.props.scan == NULL);
     assert(a.props.info.kind == FI_FILE && strcmp(a.props.info.path, visible) == 0);
     app_close_properties(&a);
+    app_begin_search(&a);
+    snprintf(a.typed,sizeof a.typed,"inner.txt");
+    app_run_search(&a);
+    for (int i=0; i<5000 && search_running(a.search); i++) { usleep(1000); }
+    assert(search_count(a.search)==1);
+    app_reveal_match(&a,0);
+    assert(!a.search && strcmp(a.view->cwd,sub)==0);
+    assert(a.view->entries[a.view->cursor].selected);
+    app_open_path(&a,root);
     assert(unlink(inner) == 0);
 
     /* clipboard: copy + paste auto-renames in the same dir */

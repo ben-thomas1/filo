@@ -356,6 +356,43 @@ static int cmp_batch_dst(const void *lhs, const void *rhs) {
     return strcmp((*x)->to, (*y)->to);
 }
 
+void app_begin_search(App *a) {
+    app_cancel_typed(a);
+    app_begin_typed(a,"");
+    a->input_mode = INPUT_SEARCH;
+    a->status[0] = 0;
+}
+
+void app_run_search(App *a) {
+    search_release(a->search);
+    a->search = NULL;
+    a->search_first = 0;
+    if (a->typed[0]) {
+        a->search = search_start(a->view->cwd,a->typed,a->view->show_hidden);
+        if (!a->search) { app_set_status(a,"Search: %s",strerror(errno)); }
+    }
+    a->dirty = true;
+}
+
+void app_reveal_match(App *a, size_t index) {
+    char path[PATH_MAX], parent[PATH_MAX];
+    if (!search_path(a->search,index,path)) { return; }
+    path_parent(parent,path);
+    app_cancel_typed(a);
+    app_open_path(a,parent);
+    if (strcmp(a->view->cwd,parent)) { return; }
+    for (size_t i=0; i<a->view->n_entries; i++) {
+        if (!strcmp(a->view->entries[i].name,path_basename(path))) {
+            a->view->cursor = (int)i;
+            a->view->entries[i].selected = true;
+            a->view->scroll_px = i*40;
+            if (a->props.open) { app_show_path_properties(a,path); }
+            return;
+        }
+    }
+    app_set_status(a,"Result disappeared: %s",path);
+}
+
 void app_batch_preview(App *a) {
     if (a->input_mode != INPUT_BATCH) { return; }
     a->status[0] = 0;
@@ -449,6 +486,7 @@ void app_go_typed(App *a) {
         return;
     }
 
+    if (a->input_mode == INPUT_SEARCH) { app_run_search(a); return; }
     if (a->input_mode == INPUT_BATCH) { apply_batch(a); return; }
     if (a->input_mode == INPUT_RENAME || a->input_mode == INPUT_MKDIR ||
         a->input_mode == INPUT_NEWFILE) {
@@ -1536,6 +1574,8 @@ void app_drop_move(App *a, const char *dest_dir) {
 
 void app_cancel_typed(App *a) {
     if (!a) { return; }
+    search_release(a->search);
+    a->search = NULL;
     free(a->batch.moves);
     a->batch = (UndoOp){};
 
@@ -1544,6 +1584,17 @@ void app_cancel_typed(App *a) {
     copy_path(a->typed, a->view->cwd);
     a->typed_len = strlen(a->typed);
     a->typed_caret = a->typed_len;
+    a->dirty = true;
+}
+
+static void typed_changed(App *a) {
+    if (a->input_mode == INPUT_SEARCH) {
+        search_release(a->search);
+        a->search = NULL;
+        a->search_first = 0;
+    } else if (a->input_mode == INPUT_BATCH) {
+        app_batch_preview(a);
+    }
     a->dirty = true;
 }
 
@@ -1557,8 +1608,7 @@ void app_typed_backspace(App *a) {
     a->typed_len--;
     a->typed_caret--;
     a->typed[a->typed_len] = '\0';
-    a->dirty = true;
-    app_batch_preview(a);
+    typed_changed(a);
 }
 
 void app_typed_delete(App *a) {
@@ -1570,8 +1620,7 @@ void app_typed_delete(App *a) {
             a->typed_len - a->typed_caret - 1);
     a->typed_len--;
     a->typed[a->typed_len] = '\0';
-    a->dirty = true;
-    app_batch_preview(a);
+    typed_changed(a);
 }
 
 void app_typed_move(App *a, ptrdiff_t delta) {
@@ -1620,8 +1669,7 @@ void app_typed_codepoint(App *a, unsigned int codepoint) {
     a->typed_len++;
     a->typed_caret++;
     a->typed[a->typed_len] = '\0';
-    a->dirty = true;
-    app_batch_preview(a);
+    typed_changed(a);
 }
 
 void app_set_status(App *a, const char *fmt, ...) {

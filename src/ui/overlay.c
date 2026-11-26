@@ -47,7 +47,7 @@ enum {
 };
 
 typedef enum {
-    MI_RESTORE, MI_TERMINAL,
+    MI_SEARCH, MI_RESTORE, MI_TERMINAL,
     MI_SPLIT, MI_COPY_OTHER, MI_MOVE_OTHER,
     MI_CUT,
     MI_COPY,
@@ -65,7 +65,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 14
+#define MENU_MAX_ROWS 15
 
 typedef struct {
     float x, y, w, h;
@@ -96,6 +96,7 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     }
     rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
     rows[n++] = (MenuRow){ MI_NEW_FILE, "New File" };
+    rows[n++] = (MenuRow){ MI_SEARCH, "Search subfolders" };
     rows[n++] = (MenuRow){ MI_TERMINAL, "Open terminal here" };
     rows[n++] = (MenuRow){ MI_SPLIT, app->other ? "Close split" : "Split view" };
     if (app->other && app->menu.has_target) {
@@ -255,6 +256,10 @@ static bool consume_menu_click(App *app, double mx, double my) {
     }
 
     switch (rows[idx].action) {
+    case MI_SEARCH:
+        overlay_close(app);
+        app_begin_search(app);
+        break;
     case MI_RESTORE:
         overlay_close(app);
         app_restore_trash(app, app->menu.target);
@@ -564,6 +569,29 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
         return;
     }
 
+    if (app->input_mode == INPUT_SEARCH) {
+        ListLayout lay = listview_layout();
+        float bottom = lay.top + lay.viewport_h;
+        r2d_draw_rect(b,0,0,lay.viewport_w,bottom,COL_PANEL_BG);
+        text_draw_limit(b,font,12,30,"Search subfolders | Enter to search | Click a result to reveal | Esc to close",COL_DIM,lay.viewport_w-10);
+        text_draw_limit(b,font,12,64,app->typed,COL_TEXT,lay.viewport_w-10);
+        size_t count = search_count(app->search);
+        char status[PATH_MAX];
+        int err = search_error(app->search);
+        snprintf(status,sizeof status,"%zu matches%s%s%s",count,search_running(app->search) ? " (searching)" : "",
+                 err ? " | Partial results: " : "",err ? strerror(err) : "");
+        text_draw_limit(b,font,12,96,app->search || !app->status[0] ? status : app->status,COL_DIM,lay.viewport_w-10);
+        char path[PATH_MAX];
+        for (size_t i=app->search_first; i<count; i++) {
+            float y = 108+(float)(i-app->search_first)*32;
+            if (y+32 > bottom || !search_path(app->search,i,path)) { break; }
+            size_t prefix = strlen(app->view->cwd);
+            const char *relative = path+prefix;
+            if (*relative=='/') { relative++; }
+            text_draw_limit(b,font,12,y+font->ascent,relative,COL_TEXT,lay.viewport_w-10);
+        }
+        return;
+    }
     if (app->input_mode == INPUT_BATCH) {
         ListLayout lay = listview_layout();
         float y = 10;

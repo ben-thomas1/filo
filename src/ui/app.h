@@ -5,6 +5,7 @@
 #include "fs/dir.h"
 #include "fs/info.h"
 #include "fs/preview.h"
+#include "fs/search.h"
 #include "memory.h"
 
 #include <limits.h>
@@ -15,6 +16,7 @@ typedef enum {
     INPUT_PATH,
     INPUT_RENAME,
     INPUT_BATCH,
+    INPUT_SEARCH,
     INPUT_MKDIR,
     INPUT_NEWFILE,
 } InputMode;
@@ -132,6 +134,8 @@ typedef struct {
     Clipboard clip;
     PasteJob *paste;
     Drag drag;
+    FileSearch *search;
+    size_t search_first;
     UndoOp batch;
     size_t batch_first;
     bool batch_valid;
@@ -165,6 +169,9 @@ void app_refresh(App *a);
 void app_auto_refresh(App *a);
 void app_home(App *a);
 void app_begin_typed(App *a, const char *prefix);
+void app_begin_search(App *a);
+void app_run_search(App *a);
+void app_reveal_match(App *a, size_t index);
 void app_batch_preview(App *a);
 void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);

@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
     int exit_code = 0;
     while (!glfwWindowShouldClose(vk.window)) {
         watch_poll(&app);
-        bool busy = app_props_scanning(&app) || app_paste_active(&app);
+        bool busy = app_props_scanning(&app) || app_paste_active(&app) || search_running(app.search);
         if (app.dirty || busy || prev_busy) {
             app.dirty = false;
             if (render_frame(&vk) != 0) {
@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
     app_close_properties(&app);
     tree_free(&tree);
     free(app.confirm.names);
+    app_cancel_typed(&app);
     app_free_tabs(&app);
     if (vkDeviceWaitIdle(vk.device) != VK_SUCCESS) {
         exit_code = 1;

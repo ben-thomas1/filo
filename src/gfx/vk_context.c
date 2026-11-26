@@ -119,7 +119,9 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
+    if ((mods & GLFW_MOD_CONTROL) && (mods & GLFW_MOD_SHIFT) && key == GLFW_KEY_F) {
+        app_begin_search(&app);
+    } else if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
         app_toggle_split(&app);
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_T && action == GLFW_PRESS) {
         app_new_tab(&app);
@@ -212,6 +214,13 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
     double mx = 0.0;
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
+    if (app.input_mode == INPUT_SEARCH) {
+        size_t count = search_count(app.search);
+        ptrdiff_t row = (ptrdiff_t)app.search_first - (ptrdiff_t)(yoffset*3);
+        app.search_first = row < 0 || !count ? 0 : (size_t)row >= count ? count-1 : (size_t)row;
+        app.dirty = true;
+        return;
+    }
     if (app.input_mode == INPUT_BATCH) {
         ptrdiff_t row = (ptrdiff_t)app.batch_first - (ptrdiff_t)(yoffset * 3);
         app.batch_first = row < 0 ? 0 : (size_t)row >= app.batch.n ? app.batch.n - 1 : (size_t)row;
@@ -287,6 +296,14 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         return;
     }
 
+    if (app.input_mode == INPUT_SEARCH) {
+        ListLayout lay = listview_layout();
+        if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS &&
+            my >= 108 && 108 + (floor((my-108)/32)+1)*32 <= lay.top+lay.viewport_h) {
+            app_reveal_match(&app,app.search_first+(size_t)((my-108)/32));
+        }
+        return;
+    }
     if (app.input_mode == INPUT_BATCH) { return; }
     if (action != GLFW_PRESS) {
         return;

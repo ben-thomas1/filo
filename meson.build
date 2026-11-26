@@ -36,6 +36,7 @@ core_sources = files(
   'src/fs/ops.c',
   'src/fs/path.c',
   'src/fs/preview.c',
+  'src/fs/search.c',
   'src/gfx/renderer2d.c',
   'src/gfx/text.c',
   'src/ui/app.c',
