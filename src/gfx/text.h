@@ -23,6 +23,7 @@ typedef struct Font {
 
 [[nodiscard]] int font_build(Font *f, float px);
 float text_measure(const Font *f, const char *s);
+float text_draw_limit(Batch *b, const Font *f, float x, float baseline, const char *s, uint32_t color, float right);
 float text_draw(Batch *b, const Font *f, float x, float baseline,
                 const char *s, uint32_t color);
 

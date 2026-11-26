@@ -30,15 +30,21 @@ static void apply_list_layout(VkContext *c) {
     if (!c) {
         return;
     }
+    float width = (float)c->extent.width;
+    float props_w = app.props.open ? fminf(600, width * 0.38f) : 0;
+    float right = width - props_w;
+    float mid = (TREE_W + right) * 0.5f;
+    float left = app.other && app.focus_right ? mid : TREE_W;
     listview_set_layout((ListLayout){
         .row_h = 40.0f,
-        .x0 = (float)TREE_W,
-        .x_name = TREE_W + 22.0f,
+        .x0 = left,
+        .right = app.other && !app.focus_right ? mid : right,
+        .x_name = left + 22.0f,
         .x_size = TREE_W + 760.0f,
         .x_date = TREE_W + 930.0f,
         .top = 148.0f,
         .viewport_w = (float)c->extent.width,
-        .properties_w = app.props.open ? fminf(600.0f, (float)c->extent.width * 0.38f) : 0.0f,
+        .properties_w = props_w,
         .viewport_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f,
     });
 
@@ -109,7 +115,9 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_T && action == GLFW_PRESS) {
+    if (key == GLFW_KEY_F6 && action == GLFW_PRESS) {
+        app_toggle_split(&app);
+    } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_T && action == GLFW_PRESS) {
         app_new_tab(&app);
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_W && action == GLFW_PRESS) {
         app_close_tab(&app);
@@ -273,6 +281,13 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         return;
     }
 
+    ListLayout pane = listview_layout();
+    if (app.other && !overlay_active(&app) && mx >= TREE_W &&
+        mx < pane.viewport_w - pane.properties_w && my >= pane.top &&
+        my < pane.top + pane.viewport_h && (mx < pane.x0 || mx >= pane.right)) {
+        app_focus_other(&app);
+        apply_list_layout(c);
+    }
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
         if (app.confirm.open || overlay_properties_hit(mx, my)) {
             return;
@@ -1056,7 +1071,24 @@ int render_frame(VkContext *c) {
         if (c->font) {
             favourites_emit(&b, &favourites, &app, c->font);
             tree_emit(&b, &tree, &app, c->font);
+            if (app.other) {
+                ListLayout focused = listview_layout();
+                ListLayout peer = focused;
+                peer.x0 = app.focus_right ? TREE_W : focused.right;
+                peer.right = app.focus_right ? focused.x0 : focused.viewport_w - focused.properties_w;
+                peer.x_name = peer.x0 + 22;
+                listview_set_layout(peer);
+                DirectoryView *view = app.view;
+                app.view = app.other;
+                listview_emit_rows(&b, &app, c->font);
+                app.view = view;
+                listview_set_layout(focused);
+            }
             listview_emit_text(&b, &app, c->font);
+            if (app.other) {
+                ListLayout lay = listview_layout();
+                r2d_draw_rect(&b, app.focus_right ? lay.x0 : lay.right, lay.top, 2, lay.viewport_h, 0xff000000);
+            }
             overlay_emit(&b, &app, c->font);
         } else {
             listview_emit(&b, &app);

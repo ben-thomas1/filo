@@ -44,6 +44,7 @@ enum {
 };
 
 typedef enum {
+    MI_SPLIT, MI_COPY_OTHER, MI_MOVE_OTHER,
     MI_CUT,
     MI_COPY,
     MI_PASTE,
@@ -60,7 +61,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 9
+#define MENU_MAX_ROWS 12
 
 typedef struct {
     float x, y, w, h;
@@ -88,6 +89,11 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
     }
     rows[n++] = (MenuRow){ MI_NEW_FOLDER, "New Folder" };
     rows[n++] = (MenuRow){ MI_NEW_FILE, "New File" };
+    rows[n++] = (MenuRow){ MI_SPLIT, app->other ? "Close split" : "Split view" };
+    if (app->other && app->menu.has_target) {
+        rows[n++] = (MenuRow){ MI_COPY_OTHER, "Copy to other pane" };
+        rows[n++] = (MenuRow){ MI_MOVE_OTHER, "Move to other pane" };
+    }
     return n;
 }
 
@@ -241,6 +247,15 @@ static bool consume_menu_click(App *app, double mx, double my) {
     }
 
     switch (rows[idx].action) {
+    case MI_SPLIT:
+        overlay_close(app);
+        app_toggle_split(app);
+        break;
+    case MI_COPY_OTHER:
+    case MI_MOVE_OTHER:
+        overlay_close(app);
+        app_transfer_other(app, rows[idx].action == MI_COPY_OTHER ? CLIP_COPY : CLIP_CUT);
+        break;
     case MI_CUT:
         overlay_close(app);
         app_clipboard_set(app, CLIP_CUT);

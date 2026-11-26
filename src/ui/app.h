@@ -107,6 +107,8 @@ typedef struct {
 typedef struct {
     DirectoryView initial_view;
     DirectoryView *view;
+    DirectoryView *other;
+    bool focus_right;
     DirectoryView *tabs[MAX_TABS];
     size_t n_tabs;
     char typed[PATH_MAX];
@@ -132,6 +134,9 @@ typedef struct {
 extern App app;
 
 [[nodiscard]] int app_init(App *a, Arena *per_dir, const char *start);
+void app_toggle_split(App *a);
+void app_focus_other(App *a);
+void app_transfer_other(App *a, ClipMode mode);
 void app_new_tab(App *a);
 void app_select_tab(App *a, size_t index);
 void app_close_tab(App *a);

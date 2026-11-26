@@ -164,6 +164,10 @@ void app_select_tab(App *a, size_t index) {
     if (index >= a->n_tabs || a->view == a->tabs[index]) {
         return;
     }
+    if (a->other == a->tabs[index]) {
+        a->other = a->view;
+        a->focus_right = !a->focus_right;
+    }
     a->view = a->tabs[index];
     a->menu.open = false;
     a->drag.pending = false;
@@ -206,6 +210,36 @@ static void free_tab(App *a, DirectoryView *tab) {
     }
 }
 
+void app_focus_other(App *a) {
+    for (size_t i = 0; i < a->n_tabs; i++) {
+        if (a->tabs[i] == a->other) {
+            app_select_tab(a, i);
+            break;
+        }
+    }
+}
+
+void app_toggle_split(App *a) {
+    if (a->other) {
+        a->other = NULL;
+    } else {
+        DirectoryView *left = a->view;
+        if (a->n_tabs == 1) {
+            app_new_tab(a);
+            if (a->view == left) { return; }
+            app_select_tab(a, 0);
+        }
+        for (size_t i = 0; i < a->n_tabs; i++) {
+            if (a->tabs[i] != left) {
+                a->other = a->tabs[i];
+                break;
+            }
+        }
+    }
+    a->focus_right = false;
+    a->dirty = true;
+}
+
 void app_close_tab(App *a) {
     if (a->n_tabs == 1) {
         return;
@@ -218,6 +252,7 @@ void app_close_tab(App *a) {
     app_select_tab(a, i ? i - 1 : 1);
     a->n_tabs--;
     memmove(a->tabs + i, a->tabs + i + 1, (a->n_tabs - i) * sizeof *a->tabs);
+    if (a->other == old) { a->other = NULL; a->focus_right = false; }
     free_tab(a, old);
 }
 
@@ -1063,6 +1098,14 @@ void app_paste(App *a) {
                     a->clip.mode, a->clip.mode == CLIP_CUT);
 }
 
+void app_transfer_other(App *a, ClipMode mode) {
+    if (!a->other || a->paste) { return; }
+    size_t n = app_drag_capture(a, a->view->cursor);
+    if (n) {
+        start_paste_job(a, a->view->cwd, a->other->cwd, a->drag.names, n, mode, false);
+    }
+}
+
 void app_paste_tick(App *a) {
     if (!a || !a->paste) {
         return;
@@ -1099,6 +1142,13 @@ void app_paste_tick(App *a) {
         }
     }
 
+    if (a->other && (strcmp(j->dest_dir, a->other->cwd) == 0 ||
+                     strcmp(j->source_dir, a->other->cwd) == 0)) {
+        DirectoryView *focused = a->view;
+        a->view = a->other;
+        app_auto_refresh(a);
+        a->view = focused;
+    }
     a->paste = NULL;
     paste_unref(j);
 

@@ -110,8 +110,8 @@ float text_measure(const Font *f, const char *s) {
     return x;
 }
 
-float text_draw(Batch *b, const Font *f, float x, float baseline,
-                const char *s, uint32_t color) {
+float text_draw_limit(Batch *b, const Font *f, float x, float baseline,
+                      const char *s, uint32_t color, float right) {
     if (!b || !f || !s) {
         return x;
     }
@@ -121,6 +121,7 @@ float text_draw(Batch *b, const Font *f, float x, float baseline,
             continue;
         }
         const Glyph *g = &f->glyphs[*p - 0x20];
+        if (x + g->xoff + g->w > right) { break; }
         if (g->w > 0.0f && g->h > 0.0f) {
             r2d_draw_glyph(b, x + g->xoff, baseline + g->yoff, g->w, g->h,
                            g->u0, g->v0, g->u1, g->v1, color);
@@ -128,4 +129,8 @@ float text_draw(Batch *b, const Font *f, float x, float baseline,
         x += g->advance;
     }
     return x;
+}
+
+float text_draw(Batch *b, const Font *f, float x, float baseline, const char *s, uint32_t color) {
+    return text_draw_limit(b, f, x, baseline, s, color, 1e30f);
 }

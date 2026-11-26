@@ -90,6 +90,13 @@ int main(void) {
     assert(strcmp(a.view->cwd, sub) == 0);
     app_close_tab(&a);
     assert(a.n_tabs == 1);
+    app_toggle_split(&a);
+    assert(a.other && a.other != a.view);
+    app_focus_other(&a);
+    app_enter_dir(&a, "sub");
+    assert(strcmp(a.other->cwd, root) == 0);
+    app_close_tab(&a);
+    assert(!a.other && strcmp(a.view->cwd, root) == 0);
     assert(a.view->history_len == 1);
     assert(a.view->history_pos == 0);
     assert(a.view->cursor == 0);

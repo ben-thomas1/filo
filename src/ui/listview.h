@@ -10,6 +10,7 @@
 typedef struct {
     float row_h;
     float x0;
+    float right;
     float x_name;
     float x_size;
     float x_date;
@@ -35,6 +36,7 @@ void listview_set_layout(ListLayout layout);
 ListLayout listview_layout(void);
 
 void listview_emit(Batch *b, App *app);
+void listview_emit_rows(Batch *b, App *app, const Font *font);
 void listview_emit_text(Batch *b, App *app, const Font *font);
 ListButton listview_button_hit(const App *app, double mx, double my);
 bool listview_path_hit(const App *app, double mx, double my);

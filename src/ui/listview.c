@@ -126,7 +126,8 @@ void listview_emit(Batch *b, App *app) {
     ptrdiff_t hover = overlay_up ? -1 : listview_hit(app, app->mouse_x, app->mouse_y);
 
     float bx = g_layout.x0;
-    float bw = g_layout.viewport_w - g_layout.properties_w - bx;
+    float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w;
+    float bw = right - bx;
     if (bw < 0.0f) {
         bw = 0.0f;
     }
@@ -392,7 +393,7 @@ static bool is_cut_source(const App *app, const char *name) {
     return false;
 }
 
-void listview_emit_text(Batch *b, App *app, const Font *font) {
+void listview_emit_rows(Batch *b, App *app, const Font *font) {
     listview_emit(b, app);
     if (!b || !app || !font || g_layout.row_h <= 0.0f) {
         return;
@@ -410,6 +411,11 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
         if (is_cut_source(app, e->name)) {
             name_col = COL_DIM;
         }
+        float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w;
+        if (app->other) {
+            text_draw_limit(b, font, g_layout.x_name, baseline, e->name, name_col, right - 4);
+            continue;
+        }
         text_draw(b, font, g_layout.x_name, baseline, e->name, name_col);
 
         char date[32];
@@ -424,12 +430,16 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
         }
     }
 
+}
+
+void listview_emit_text(Batch *b, App *app, const Font *font) {
+    listview_emit_rows(b, app, font);
     emit_chrome(b, app, font);  // drawn last so chrome covers any row overflow
 }
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {
     if (!app || g_layout.row_h <= 0.0f || mx < g_layout.x0 ||
-        mx >= g_layout.viewport_w - g_layout.properties_w || my < g_layout.top ||
+        mx >= (g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w) || my < g_layout.top ||
         my >= g_layout.top + g_layout.viewport_h) {
         return -1;
     }
