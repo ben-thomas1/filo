@@ -543,6 +543,23 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
         return;
     }
 
+    if (app->input_mode == INPUT_BATCH) {
+        ListLayout lay = listview_layout();
+        float y = 10;
+        r2d_draw_rect(b, 0, 0, lay.viewport_w, lay.top + lay.viewport_h, COL_PANEL_BG);
+        text_draw(b, font, 12, y+font->ascent, "Batch rename: find/replacement or prefix-###", COL_TEXT);
+        y += 36;
+        text_draw_limit(b, font, 12, y+font->ascent, app->typed, COL_TEXT, lay.viewport_w-10);
+        y += 36;
+        text_draw_limit(b, font, 12, y+font->ascent, app->batch_valid ? "Enter applies | Esc cancels | Scroll to review" : app->status, COL_DIM, lay.viewport_w-10);
+        y += 36;
+        for (size_t i = app->batch_first; i < app->batch.n && y+32 <= lay.top+lay.viewport_h; i++, y+=32) {
+            UndoMove *m = &app->batch.moves[i];
+            text_draw_limit(b,font,12,y+font->ascent,path_basename(m->from),COL_TEXT,lay.viewport_w/2-10);
+            text_draw_limit(b,font,lay.viewport_w/2,y+font->ascent,path_basename(m->to),COL_DIM,lay.viewport_w-10);
+        }
+        return;
+    }
     if (app->props.open) {
         emit_props(b, app, font);
     }

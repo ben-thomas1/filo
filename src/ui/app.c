@@ -347,11 +347,106 @@ static void app_commit_name(App *a) {
     app_refresh(a);
 }
 
+static int cmp_batch_dst(const void *lhs, const void *rhs) {
+    const UndoMove *const *x = lhs;
+    const UndoMove *const *y = rhs;
+    return strcmp((*x)->to, (*y)->to);
+}
+
+void app_batch_preview(App *a) {
+    if (a->input_mode != INPUT_BATCH) { return; }
+    a->status[0] = 0;
+    a->batch_valid = false;
+    const char *sep = strchr(a->typed, '/');
+    const char *hash = strchr(a->typed, '#');
+    if ((sep && (sep == a->typed || strchr(sep + 1, '/'))) || (!sep && !hash)) {
+        app_set_status(a, "Use find/replacement or a numbered pattern such as photo-###");
+        return;
+    }
+    char find[PATH_MAX];
+    if (sep) {
+        size_t n = (size_t)(sep - a->typed);
+        memcpy(find, a->typed, n);
+        find[n] = 0;
+    }
+    UndoMove **order = malloc(a->batch.n * sizeof *order);
+    if (!order) { app_set_status(a, "Out of memory"); return; }
+    bool valid = true;
+    for (size_t i = 0; i < a->batch.n; i++) {
+        UndoMove *m = &a->batch.moves[i];
+        const char *old = path_basename(m->from);
+        char name[NAME_MAX + 1];
+        int len;
+        if (sep) {
+            const char *at = strstr(old, find);
+            len = at ? snprintf(name, sizeof name, "%.*s%s%s", (int)(at-old), old,
+                                sep+1, at + strlen(find)) : snprintf(name, sizeof name, "%s", old);
+        } else {
+            size_t digits = strspn(hash, "#");
+            const char *ext = strrchr(old, '.');
+            len = snprintf(name, sizeof name, "%.*s%0*zu%s%s", (int)(hash-a->typed), a->typed,
+                           (int)digits, i+1, hash+digits, ext && ext != old ? ext : "");
+        }
+        char parent[PATH_MAX];
+        path_parent(parent, m->from);
+        m->to[0] = 0;
+        if (len <= 0 || (size_t)len >= sizeof name || !valid_name(name) ||
+            snprintf(m->to, sizeof m->to, "%s%s%s", parent, !strcmp(parent,"/") ? "" : "/", name) >= PATH_MAX) {
+            valid = false;
+            m->to[0] = 0;
+            app_set_status(a, "Invalid destination for %s", old);
+        } else if (strcmp(m->to, m->from)) {
+            struct stat st;
+            if (lstat(m->to, &st) == 0 || errno != ENOENT) {
+                valid = false;
+                app_set_status(a, "Destination occupied: %s", name);
+            }
+        }
+        order[i] = m;
+    }
+    qsort(order, a->batch.n, sizeof *order, cmp_batch_dst);
+    for (size_t i = 1; i < a->batch.n; i++) {
+        if (!strcmp(order[i-1]->to, order[i]->to)) {
+            valid = false;
+            app_set_status(a, "Duplicate destination: %s", path_basename(order[i]->to));
+        }
+    }
+    free(order);
+    a->batch_valid = valid;
+}
+
+static void apply_batch(App *a) {
+    app_batch_preview(a);
+    if (!a->batch_valid) { return; }
+    size_t changed = 0;
+    int err = 0;
+    for (size_t i = 0; i < a->batch.n; i++) {
+        UndoMove *m = &a->batch.moves[i];
+        if (!strcmp(m->from, m->to)) { continue; }
+        if (fs_rename(m->from, m->to) != 0) { err = errno; break; }
+        a->batch.moves[changed++] = *m;
+    }
+    if (err) {
+        size_t pending = 0;
+        for (size_t i = 0; i < changed; i++) {
+            UndoMove *m = &a->batch.moves[i];
+            if (fs_rename(m->to, m->from) != 0) { a->batch.moves[pending++] = *m; }
+        }
+        changed = pending;
+    }
+    undo_push(a, a->batch.moves, changed);
+    app_cancel_typed(a);
+    app_refresh(a);
+    if (err) { app_set_status(a, "Batch rename failed: %s (%zu changes remain)", strerror(err), changed); }
+    else { app_set_status(a, "Renamed %zu items", changed); }
+}
+
 void app_go_typed(App *a) {
     if (!a) {
         return;
     }
 
+    if (a->input_mode == INPUT_BATCH) { apply_batch(a); return; }
     if (a->input_mode == INPUT_RENAME || a->input_mode == INPUT_MKDIR ||
         a->input_mode == INPUT_NEWFILE) {
         app_commit_name(a);
@@ -531,6 +626,23 @@ void app_begin_rename(App *a) {
         return;
     }
 
+    size_t n = 0;
+    for (size_t i = 0; i < a->view->n_entries; i++) { n += a->view->entries[i].selected; }
+    if (n > 1) {
+        a->batch.moves = calloc(n, sizeof *a->batch.moves);
+        if (!a->batch.moves) { app_set_status(a, "Out of memory"); return; }
+        a->batch.n = 0;
+        for (size_t i = 0; i < a->view->n_entries; i++) {
+            if (a->view->entries[i].selected) {
+                path_join(a->batch.moves[a->batch.n++].from, a->view->cwd, a->view->entries[i].name);
+            }
+        }
+        app_begin_typed(a, "");
+        a->input_mode = INPUT_BATCH;
+        a->batch_first = 0;
+        app_batch_preview(a);
+        return;
+    }
     const char *name = a->view->entries[a->view->cursor].name;
     copy_path(a->rename_from, name);
     copy_path(a->typed, name);
@@ -1339,9 +1451,9 @@ void app_drop_move(App *a, const char *dest_dir) {
 }
 
 void app_cancel_typed(App *a) {
-    if (!a) {
-        return;
-    }
+    if (!a) { return; }
+    free(a->batch.moves);
+    a->batch = (UndoOp){};
 
     a->typing = false;
     a->input_mode = INPUT_NONE;
@@ -1362,6 +1474,7 @@ void app_typed_backspace(App *a) {
     a->typed_caret--;
     a->typed[a->typed_len] = '\0';
     a->dirty = true;
+    app_batch_preview(a);
 }
 
 void app_typed_delete(App *a) {
@@ -1374,6 +1487,7 @@ void app_typed_delete(App *a) {
     a->typed_len--;
     a->typed[a->typed_len] = '\0';
     a->dirty = true;
+    app_batch_preview(a);
 }
 
 void app_typed_move(App *a, ptrdiff_t delta) {
@@ -1423,6 +1537,7 @@ void app_typed_codepoint(App *a, unsigned int codepoint) {
     a->typed_caret++;
     a->typed[a->typed_len] = '\0';
     a->dirty = true;
+    app_batch_preview(a);
 }
 
 void app_set_status(App *a, const char *fmt, ...) {

@@ -13,6 +13,7 @@ typedef enum {
     INPUT_NONE,
     INPUT_PATH,
     INPUT_RENAME,
+    INPUT_BATCH,
     INPUT_MKDIR,
     INPUT_NEWFILE,
 } InputMode;
@@ -123,6 +124,9 @@ typedef struct {
     Clipboard clip;
     PasteJob *paste;
     Drag drag;
+    UndoOp batch;
+    size_t batch_first;
+    bool batch_valid;
     UndoOp undo[MAX_UNDO];
     size_t undo_n;
     double mouse_x, mouse_y;
@@ -153,6 +157,7 @@ void app_refresh(App *a);
 void app_auto_refresh(App *a);
 void app_home(App *a);
 void app_begin_typed(App *a, const char *prefix);
+void app_batch_preview(App *a);
 void app_begin_rename(App *a);
 void app_begin_mkdir(App *a);
 void app_begin_newfile(App *a);

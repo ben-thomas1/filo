@@ -493,6 +493,22 @@ int main(void) {
     assert(unlink(mvfile) == 0);
     assert(rmdir(mvdst) == 0);
 
+    app_refresh(&a);
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = strcmp(a.view->entries[i].name,"visible.txt") == 0 ||
+                                     strcmp(a.view->entries[i].name,"sub") == 0;
+    }
+    app_begin_rename(&a);
+    assert(a.input_mode == INPUT_BATCH);
+    snprintf(a.typed,sizeof a.typed,"sub/visible.txt");
+    app_go_typed(&a);
+    assert(!a.batch_valid && has_name(&a,"sub"));
+    snprintf(a.typed,sizeof a.typed,"item-##");
+    app_go_typed(&a);
+    assert(has_name(&a,"item-01") && has_name(&a,"item-02.txt"));
+    app_undo(&a);
+    assert(has_name(&a,"visible.txt") && has_name(&a,"sub"));
+
     /* multi-level undo restores ops newest-first */
     char m1[PATH_MAX];
     char m2[PATH_MAX];

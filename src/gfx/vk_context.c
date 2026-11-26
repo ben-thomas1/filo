@@ -189,7 +189,7 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
 
 static void char_cb(GLFWwindow *window, unsigned int codepoint) {
     (void)window;
-    if (app.view->filtering) {
+    if (app.view->filtering && !app.typing) {
         app_filter_char(&app, codepoint);
         return;
     }
@@ -212,6 +212,12 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
     double mx = 0.0;
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
+    if (app.input_mode == INPUT_BATCH) {
+        ptrdiff_t row = (ptrdiff_t)app.batch_first - (ptrdiff_t)(yoffset * 3);
+        app.batch_first = row < 0 ? 0 : (size_t)row >= app.batch.n ? app.batch.n - 1 : (size_t)row;
+        app.dirty = true;
+        return;
+    }
     if (overlay_active(&app) || overlay_scroll(&app, mx, my, yoffset * 72.0)) {
         return;
     }
@@ -281,6 +287,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         return;
     }
 
+    if (app.input_mode == INPUT_BATCH) { return; }
     if (action != GLFW_PRESS) {
         return;
     }
