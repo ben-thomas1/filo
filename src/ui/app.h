@@ -4,6 +4,7 @@
 #include "config.h"
 #include "fs/dir.h"
 #include "fs/info.h"
+#include "fs/preview.h"
 #include "memory.h"
 
 #include <limits.h>
@@ -43,6 +44,10 @@ typedef struct {
     FileInfo info;
     DirScan *scan;
     DirScan *selection_scan;
+    PreviewWorker *preview_worker;
+    FilePreview preview;
+    bool preview_pending;
+    uint64_t preview_version;
     size_t selection_count;
     unsigned long long selection_bytes;
     char lines[INFO_MAX_LINES][INFO_LINE_MAX];

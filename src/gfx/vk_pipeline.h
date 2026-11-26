@@ -12,6 +12,7 @@ typedef struct {
 static_assert(sizeof(PushConstants) <= 128, "exceeds common maxPushConstantsSize");
 
 typedef struct VkPipeline2D {
+    uint64_t preview_version;
     VkDescriptorSetLayout set_layout;
     VkPipelineLayout pipeline_layout;
     VkPipeline pipeline;
@@ -32,6 +33,7 @@ typedef struct VkPipeline2D {
 
 [[nodiscard]] int vk_pipeline_init(VkPipeline2D *p, VkContext *c);
 [[nodiscard]] int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font);
+[[nodiscard]] int vk_pipeline_upload_preview(VkPipeline2D *p, VkContext *c, const FilePreview *preview);
 void vk_pipeline_destroy(VkPipeline2D *p, VkContext *c);
 Batch vk_pipeline_begin_batch(VkPipeline2D *p, uint32_t frame);
 

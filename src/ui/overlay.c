@@ -475,6 +475,18 @@ static void emit_props(Batch *b, App *app, const Font *font) {
 
     float content_top = panel.y + PROP_TITLE_H;
     float content_h = prop_content_h(panel);
+    FilePreview *image = &app->props.preview;
+    if (image->rgba && content_h > 3 * PROP_LINE_H && panel.w > 2 * PROP_PAD) {
+        float scale = (panel.w - 2 * PROP_PAD) / (float)image->width;
+        float max_h = content_h * 0.35f;
+        if (scale * image->height > max_h) { scale = max_h / image->height; }
+        float height = scale * image->height;
+        r2d_draw_glyph(b,panel.x + PROP_PAD,content_top,scale*image->width,height,
+                       0.5f/ATLAS_W,(ATLAS_H-THUMB_SIZE+0.5f)/ATLAS_H,
+                       (image->width-0.5f)/ATLAS_W,(ATLAS_H-THUMB_SIZE+image->height-0.5f)/ATLAS_H,0xffffffff);
+        content_top += height + PROP_PAD;
+        content_h -= height + PROP_PAD;
+    }
     if (app->props.selection_count > 1) {
         char count[96];
         snprintf(count, sizeof count, "%zu selected | %llu B%s", app->props.selection_count,

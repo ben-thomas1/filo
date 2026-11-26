@@ -1078,6 +1078,10 @@ int render_frame(VkContext *c) {
     if (c->pipeline) {
         apply_list_layout(c);
         app_props_tick(&app);
+        if (app.props.preview.rgba && c->pipeline->preview_version != app.props.preview_version) {
+            if (vk_pipeline_upload_preview(c->pipeline,c,&app.props.preview) != 0) { return -1; }
+            c->pipeline->preview_version = app.props.preview_version;
+        }
         app_paste_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
         if (c->font) {

@@ -1,4 +1,5 @@
 #include "gfx/text.h"
+#include "fs/preview.h"
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
@@ -62,7 +63,7 @@ int font_build(Font *f, float px) {
             pen_y += row_h + 1;
             row_h = 0;
         }
-        if (pen_y + gh + 1 >= ATLAS_H) {
+        if (pen_y + gh + 1 >= ATLAS_H - THUMB_SIZE) {
             errno = ENOMEM;
             return -1;
         }

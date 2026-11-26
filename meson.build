@@ -13,6 +13,11 @@ endif
 cc = meson.get_compiler('c')
 m = cc.find_library('m', required: false)
 threads = dependency('threads')
+png = dependency('libpng', required: false)
+if not png.found()
+  png = dependency('PNG', method: 'cmake')
+endif
+image_deps = [png, dependency('libturbojpeg')]
 glfw = dependency('glfw3')
 vk = dependency('vulkan')
 glslc = find_program('glslc')
@@ -30,6 +35,7 @@ core_sources = files(
   'src/fs/info.c',
   'src/fs/ops.c',
   'src/fs/path.c',
+  'src/fs/preview.c',
   'src/gfx/renderer2d.c',
   'src/gfx/text.c',
   'src/ui/app.c',
@@ -44,13 +50,13 @@ filo_core = static_library('filo_core',
   core_sources,
   c_args: ['--embed-dir=' + (meson.current_source_dir() / 'third_party')],
   include_directories: [src_inc, third_party_inc],
-  dependencies: [m, threads],
+  dependencies: [m, threads] + image_deps,
 )
 
 filo_core_dep = declare_dependency(
   include_directories: [src_inc, third_party_inc],
   link_with: filo_core,
-  dependencies: [m, threads],
+  dependencies: [m, threads] + image_deps,
 )
 
 spvs = []

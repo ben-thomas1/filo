@@ -251,6 +251,8 @@ int main(void) {
     app_show_properties(&a);
     assert(a.props.open);
     assert(a.props.n_lines > 0);
+    for (int i = 0; i < 5000 && a.props.preview_pending; i++) { app_props_tick(&a); usleep(1000); }
+    assert(!strcmp(a.props.lines[0],"x"));
     assert(!overlay_active(&a));
     assert(!overlay_consume_click(&a, 0, 0));
     overlay_open_menu(&a, 0, 0);
@@ -598,6 +600,7 @@ int main(void) {
     a.drag.n = 0;
     assert(fs_remove_recursive(cfgdir) == 0);
 
+    app_free_tabs(&a);
     arena_destroy(&arena);
 
     assert(unlink(hidden) == 0);

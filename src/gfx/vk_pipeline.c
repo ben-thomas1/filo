@@ -170,7 +170,7 @@ static int create_atlas_resources(VkPipeline2D *p, VkContext *c) {
     VkImageCreateInfo ici = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
-        .format = VK_FORMAT_R8_UNORM,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
         .extent = { ATLAS_W, ATLAS_H, 1 },
         .mipLevels = 1,
         .arrayLayers = 1,
@@ -207,7 +207,7 @@ static int create_atlas_resources(VkPipeline2D *p, VkContext *c) {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = p->atlas,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = VK_FORMAT_R8_UNORM,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
         .subresourceRange = {
             .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
             .baseMipLevel = 0,
@@ -497,6 +497,11 @@ static void transition_atlas(VkCommandBuffer cmd, VkImage image,
 
     VkPipelineStageFlags src_stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
     VkPipelineStageFlags dst_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    if (old_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        src_stage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    }
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     if (new_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -507,13 +512,9 @@ static void transition_atlas(VkCommandBuffer cmd, VkImage image,
     vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, NULL, 0, NULL, 1, &barrier);
 }
 
-int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
-    if (!p || !c || !font || !font->cpu) {
-        errno = EINVAL;
-        return -1;
-    }
-
-    VkDeviceSize bytes = ATLAS_W * ATLAS_H;
+static int upload_atlas(VkPipeline2D *p, VkContext *c, const uint8_t *pixels,
+                        uint32_t w, uint32_t h, bool font) {
+    VkDeviceSize bytes = (VkDeviceSize)w*h*4;
     VkBuffer staging = VK_NULL_HANDLE;
     VkDeviceMemory staging_mem = VK_NULL_HANDLE;
     if (create_buffer(c, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -529,7 +530,10 @@ int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
         vkFreeMemory(c->device, staging_mem, NULL);
         return -1;
     }
-    memcpy(mapped, font->cpu, bytes);
+    if (font) {
+        uint32_t *dst = mapped;
+        for (size_t i = 0; i < (size_t)w*h; i++) { dst[i] = rgba(255,255,255,pixels[i]); }
+    } else { memcpy(mapped, pixels, bytes); }
     vkUnmapMemory(c->device, staging_mem);
 
     VkCommandBuffer cmd = begin_one_shot(c);
@@ -539,7 +543,7 @@ int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
         return -1;
     }
 
-    transition_atlas(cmd, p->atlas, VK_IMAGE_LAYOUT_UNDEFINED,
+    transition_atlas(cmd, p->atlas, font ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy copy = {
         .imageSubresource = {
@@ -548,7 +552,8 @@ int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
             .baseArrayLayer = 0,
             .layerCount = 1,
         },
-        .imageExtent = { ATLAS_W, ATLAS_H, 1 },
+        .imageOffset = { 0, font ? 0 : ATLAS_H - THUMB_SIZE, 0 },
+        .imageExtent = { w, h, 1 },
     };
     vkCmdCopyBufferToImage(cmd, staging, p->atlas, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            1, &copy);
@@ -558,10 +563,16 @@ int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
     int rc = end_one_shot(c, cmd);
     vkDestroyBuffer(c->device, staging, NULL);
     vkFreeMemory(c->device, staging_mem, NULL);
-    if (rc != 0) {
-        return -1;
-    }
+    return rc;
+}
 
+int vk_pipeline_upload_preview(VkPipeline2D *p, VkContext *c, const FilePreview *image) {
+    return upload_atlas(p,c,image->rgba,image->width,image->height,false);
+}
+
+int vk_pipeline_upload_font(VkPipeline2D *p, VkContext *c, const Font *font) {
+    if (!p || !c || !font || !font->cpu ||
+        upload_atlas(p,c,font->cpu,ATLAS_W,ATLAS_H,true) != 0) { return -1; }
     VkDescriptorImageInfo ii = {
         .sampler = p->sampler,
         .imageView = p->atlas_view,
