@@ -38,6 +38,7 @@ typedef struct PasteJob PasteJob;
 typedef struct {
     bool open;
     float scroll;
+    float max_scroll;
     FileInfo info;
     DirScan *scan;
     char lines[INFO_MAX_LINES][INFO_LINE_MAX];
@@ -140,6 +141,7 @@ bool app_capture_delete_targets(App *a, ptrdiff_t target);
 void app_undo(App *a);
 bool app_can_undo(const App *a);
 void app_show_properties(App *a);
+void app_show_path_properties(App *a, const char *path);
 void app_close_properties(App *a);
 void app_props_tick(App *a);
 bool app_props_scanning(const App *a);

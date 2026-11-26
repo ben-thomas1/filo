@@ -772,20 +772,29 @@ void app_show_properties(App *a) {
 
     char p[PATH_MAX];
     path_join(p, a->cwd, a->entries[target].name);
+    app_show_path_properties(a, p);
+}
 
-    FileInfo fi;
-    if (fs_collect_info(p, &fi) != 0) {
-        app_set_status(a, "%s: %s", a->entries[target].name, strerror(errno));
+void app_show_path_properties(App *a, const char *path) {
+    if (a->props.open && a->props.scan && strcmp(a->props.info.path, path) == 0) {
         return;
     }
-
     props_abandon_scan(a);
-    a->props.info = fi;
-    if (fi.kind == FI_DIR) {
-        props_start_scan(a, p);
+    FileInfo fi;
+    if (fs_collect_info(path, &fi) != 0) {
+        a->props.info = fi;
+        snprintf(a->props.lines[0], INFO_LINE_MAX, "%s", path);
+        snprintf(a->props.lines[1], INFO_LINE_MAX, "%s", strerror(errno));
+        a->props.n_lines = 2;
+    } else {
+        a->props.info = fi;
+        if (fi.kind == FI_DIR) {
+            props_start_scan(a, path);
+        }
+        a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
     }
-    a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
     a->props.scroll = 0.0f;
+    a->props.max_scroll = 0.0f;
     a->props.open = true;
     a->dirty = true;
 }
@@ -806,11 +815,16 @@ void app_props_tick(App *a) {
     }
 
     DirScan *s = a->props.scan;
+    bool done = atomic_load(&s->done);
     a->props.info.u.dir.file_count = atomic_load(&s->file_count);
     a->props.info.u.dir.dir_count = atomic_load(&s->dir_count);
     a->props.info.u.dir.total_bytes = atomic_load(&s->total_bytes);
-    a->props.info.u.dir.scanned = atomic_load(&s->done);
+    a->props.info.u.dir.scanned = done;
     a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
+    if (done) {
+        a->props.scan = NULL;
+        scan_unref(s);
+    }
 }
 
 bool app_props_scanning(const App *a) {

@@ -233,6 +233,11 @@ int main(void) {
     app_show_properties(&a);
     assert(a.props.open);
     assert(a.props.n_lines > 0);
+    assert(!overlay_active(&a));
+    assert(!overlay_consume_click(&a, 0, 0));
+    overlay_open_menu(&a, 0, 0);
+    overlay_close(&a);
+    assert(a.props.open);
     app_close_properties(&a);
     assert(!a.props.open);
 
@@ -255,6 +260,11 @@ int main(void) {
     assert(a.props.info.u.dir.file_count == 1);
     assert(a.props.info.u.dir.dir_count == 0);
     assert(a.props.info.u.dir.total_bytes == 1);
+    app_show_path_properties(&a, sub);
+    app_show_path_properties(&a, visible);
+    app_props_tick(&a);
+    assert(a.props.open && a.props.scan == NULL);
+    assert(a.props.info.kind == FI_FILE && strcmp(a.props.info.path, visible) == 0);
     app_close_properties(&a);
     assert(unlink(inner) == 0);
 

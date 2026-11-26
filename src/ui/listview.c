@@ -124,7 +124,7 @@ void listview_emit(Batch *b, App *app) {
     ptrdiff_t hover = overlay_up ? -1 : listview_hit(app, app->mouse_x, app->mouse_y);
 
     float bx = g_layout.x0;
-    float bw = g_layout.viewport_w - bx;
+    float bw = g_layout.viewport_w - g_layout.properties_w - bx;
     if (bw < 0.0f) {
         bw = 0.0f;
     }
@@ -394,7 +394,7 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {
     if (!app || g_layout.row_h <= 0.0f || mx < g_layout.x0 ||
-        mx >= g_layout.viewport_w || my < g_layout.top ||
+        mx >= g_layout.viewport_w - g_layout.properties_w || my < g_layout.top ||
         my >= g_layout.top + g_layout.viewport_h) {
         return -1;
     }

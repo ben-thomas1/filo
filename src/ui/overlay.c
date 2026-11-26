@@ -18,9 +18,6 @@ enum {
     DLG_PAD = 20,
     NAME_W = 520,
     NAME_H = 96,
-    PROP_MARGIN = 40,
-    PROP_MAX_W = 760,
-    PROP_MAX_H = 600,
     PROP_TITLE_H = 48,
     PROP_LINE_H = 26,
     PROP_CLOSE_W = 90,
@@ -126,15 +123,13 @@ static Rect name_rect(void) {
                    NAME_W, NAME_H };
 }
 
-static float fminf_(float a, float b) {
-    return a < b ? a : b;
-}
-
 static Rect prop_rect(void) {
     ListLayout lay = listview_layout();
-    float w = fminf_(PROP_MAX_W, lay.viewport_w - 2.0f * PROP_MARGIN);
-    float h = fminf_(PROP_MAX_H, lay.viewport_h - 2.0f * PROP_MARGIN);
-    return (Rect){ (lay.viewport_w - w) * 0.5f, (lay.viewport_h - h) * 0.5f, w, h };
+    return (Rect){ lay.viewport_w - lay.properties_w, lay.top, lay.properties_w, lay.viewport_h };
+}
+
+bool overlay_properties_hit(double mx, double my) {
+    return in_rect(prop_rect(), mx, my);
 }
 
 static Rect prop_close_rect(Rect panel) {
@@ -145,12 +140,6 @@ static Rect prop_close_rect(Rect panel) {
 
 static float prop_content_h(Rect panel) {
     return panel.h - PROP_TITLE_H - PROP_PAD;
-}
-
-static float prop_max_scroll(const App *app, Rect panel) {
-    float content = (float)app->props.n_lines * PROP_LINE_H;
-    float view = prop_content_h(panel);
-    return content > view ? content - view : 0.0f;
 }
 
 static void dialog_buttons(Rect dlg, Rect *delete_btn, Rect *cancel_btn) {
@@ -180,7 +169,7 @@ void overlay_confirm_delete(App *app) {
 }
 
 bool overlay_active(const App *app) {
-    return app && (app->menu.open || app->confirm.open || app->props.open);
+    return app && (app->menu.open || app->confirm.open);
 }
 
 void overlay_open_menu(App *app, double mx, double my) {
@@ -210,9 +199,6 @@ void overlay_close(App *app) {
     app->menu.open = false;
     free(app->confirm.names);
     app->confirm = (ConfirmDialog){};
-    if (app->props.open) {
-        app_close_properties(app);
-    }
     app->dirty = true;
 }
 
@@ -298,21 +284,9 @@ static bool consume_menu_click(App *app, double mx, double my) {
     return true;
 }
 
-static bool consume_props_click(App *app, double mx, double my) {
-    Rect panel = prop_rect();
-    Rect close = prop_close_rect(panel);
-    if (in_rect(close, mx, my) || !in_rect(panel, mx, my)) {
-        app_close_properties(app);
-    }
-    return true;
-}
-
 bool overlay_consume_click(App *app, double mx, double my) {
     if (!app) {
         return false;
-    }
-    if (app->props.open) {
-        return consume_props_click(app, mx, my);
     }
     if (app->confirm.open) {
         return consume_dialog_click(app, mx, my);
@@ -320,16 +294,21 @@ bool overlay_consume_click(App *app, double mx, double my) {
     if (app->menu.open) {
         return consume_menu_click(app, mx, my);
     }
+    if (app->props.open && overlay_properties_hit(mx, my)) {
+        if (in_rect(prop_close_rect(prop_rect()), mx, my)) {
+            app_close_properties(app);
+        }
+        return true;
+    }
     return false;
 }
 
-bool overlay_scroll(App *app, double dy) {
-    if (!app || !app->props.open) {
+bool overlay_scroll(App *app, double mx, double my, double dy) {
+    if (!app || !app->props.open || !overlay_properties_hit(mx, my)) {
         return false;
     }
 
-    Rect panel = prop_rect();
-    float max_scroll = prop_max_scroll(app, panel);
+    float max_scroll = app->props.max_scroll;
     float next = app->props.scroll - (float)dy;
     if (next < 0.0f) {
         next = 0.0f;
@@ -424,11 +403,29 @@ static void emit_name_box(Batch *b, App *app, const Font *font) {
                   field.h - 12.0f, COL_CARET);
 }
 
-static void emit_props(Batch *b, App *app, const Font *font) {
-    ListLayout lay = listview_layout();
-    r2d_draw_rect(b, 0.0f, 0.0f, lay.viewport_w, lay.viewport_h, COL_SHADE);
+static size_t prop_row_length(const Font *font, const char *line, float width) {
+    size_t i = 0, last_space = 0;
+    float used = 0.0f;
+    for (; line[i]; i++) {
+        unsigned char ch = (unsigned char)line[i];
+        if (ch >= ' ' && ch <= '~') {
+            used += font->glyphs[ch - ' '].advance;
+        }
+        if (used > width && i > 0) {
+            return last_space ? last_space : i;
+        }
+        if (ch == ' ') {
+            last_space = i + 1;
+        }
+    }
+    return i;
+}
 
+static void emit_props(Batch *b, App *app, const Font *font) {
     Rect panel = prop_rect();
+    if (panel.h <= 0 || panel.w <= 0) {
+        return;
+    }
     emit_panel(b, panel, COL_PANEL_BG, COL_PANEL_BORDER);
 
     Rect title = { panel.x, panel.y, panel.w, PROP_TITLE_H };
@@ -442,20 +439,41 @@ static void emit_props(Batch *b, App *app, const Font *font) {
     float content_bottom = content_top + content_h;
     float x = panel.x + PROP_PAD;
 
-    for (size_t i = 0; i < app->props.n_lines; i++) {
-        float ly = content_top + (float)i * PROP_LINE_H - app->props.scroll;
-        if (ly < content_top || ly + PROP_LINE_H > content_bottom) {
-            continue;
-        }
-        float baseline = ly + (PROP_LINE_H - font->px) * 0.5f + font->ascent;
-        text_draw(b, font, x, baseline, app->props.lines[i], COL_TEXT);
+    if (content_h <= 0) {
+        return;
     }
-
-    float max_scroll = prop_max_scroll(app, panel);
+    float width = panel.w - 2 * PROP_PAD - PROP_SCROLLBAR_W;
+    size_t rows = 0;
+    for (size_t i = 0; i < app->props.n_lines; i++) {
+        for (const char *p = app->props.lines[i]; *p; p += prop_row_length(font, p, width)) {
+            rows++;
+        }
+    }
+    float content = (float)rows * PROP_LINE_H;
+    float max_scroll = content > content_h ? content - content_h : 0.0f;
+    app->props.max_scroll = max_scroll;
+    if (app->props.scroll > max_scroll) {
+        app->props.scroll = max_scroll;
+    }
+    float ly = content_top - app->props.scroll;
+    for (size_t i = 0; i < app->props.n_lines && ly < content_bottom; i++) {
+        const char *p = app->props.lines[i];
+        while (*p && ly < content_bottom) {
+            size_t len = prop_row_length(font, p, width);
+            if (ly >= content_top && ly + PROP_LINE_H <= content_bottom) {
+                char row[INFO_LINE_MAX];
+                memcpy(row, p, len);
+                row[len] = '\0';
+                float baseline = ly + (PROP_LINE_H - font->px) * 0.5f + font->ascent;
+                text_draw(b, font, x, baseline, row, COL_TEXT);
+            }
+            ly += PROP_LINE_H;
+            p += len;
+        }
+    }
     if (max_scroll > 0.0f) {
         float track_x = panel.x + panel.w - PROP_SCROLLBAR_W - 2.0f;
         r2d_draw_rect(b, track_x, content_top, PROP_SCROLLBAR_W, content_h, COL_SCROLL_TRACK);
-        float content = (float)app->props.n_lines * PROP_LINE_H;
         float thumb_h = content_h * (content_h / content);
         if (thumb_h < 16.0f) {
             thumb_h = 16.0f;
@@ -486,6 +504,9 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
         return;
     }
 
+    if (app->props.open) {
+        emit_props(b, app, font);
+    }
     if (app->input_mode == INPUT_RENAME || app->input_mode == INPUT_MKDIR ||
         app->input_mode == INPUT_NEWFILE) {
         emit_name_box(b, app, font);
@@ -495,9 +516,6 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
     }
     if (app->confirm.open) {
         emit_confirm(b, app, font);
-    }
-    if (app->props.open) {
-        emit_props(b, app, font);
     }
     if (app->drag.active) {
         emit_drag_ghost(b, app, font);

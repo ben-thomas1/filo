@@ -88,6 +88,7 @@ int main(int argc, char **argv) {
     }
 
     watch_shutdown();
+    app_close_properties(&app);
     tree_free(&tree);
     free(app.confirm.names);
     if (vkDeviceWaitIdle(vk.device) != VK_SUCCESS) {

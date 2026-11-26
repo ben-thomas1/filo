@@ -10,6 +10,7 @@
 #include "ui/tree.h"
 
 #include <errno.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -37,6 +38,7 @@ static void apply_list_layout(VkContext *c) {
         .x_date = TREE_W + 930.0f,
         .top = 112.0f,
         .viewport_w = (float)c->extent.width,
+        .properties_w = app.props.open ? fminf(600.0f, (float)c->extent.width * 0.38f) : 0.0f,
         .viewport_h = c->extent.height > 152 ? (float)c->extent.height - 152.0f : 0.0f,
     });
 
@@ -122,7 +124,11 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_Z) {
         app_undo(&app);
     } else if (key == GLFW_KEY_ESCAPE) {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
+        if (app.props.open) {
+            app_close_properties(&app);
+        } else {
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
+        }
     } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_LEFT) {
         app_back(&app);
     } else if ((mods & GLFW_MOD_ALT) && key == GLFW_KEY_RIGHT) {
@@ -185,6 +191,9 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
     double mx = 0.0;
     double my = 0.0;
     cursor_pos_framebuffer(window, &mx, &my);
+    if (overlay_active(&app) || overlay_scroll(&app, mx, my, yoffset * 72.0)) {
+        return;
+    }
     ListLayout lay = listview_layout();
     if (mx < TREE_W && my >= lay.top && my < lay.top + lay.viewport_h) {
         bool shift = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
@@ -201,13 +210,13 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
         return;
     }
 
-    if (overlay_scroll(&app, yoffset * 72.0)) {
-        return;
-    }
     listview_scroll(&app, yoffset * 72.0);
 }
 
 static void drop_at(double mx, double my) {
+    if (overlay_properties_hit(mx, my)) {
+        return;
+    }
     char dest[PATH_MAX];
     ptrdiff_t over = listview_hit(&app, mx, my);
     if (favourites_band_contains(mx, my)) {
@@ -256,6 +265,9 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        if (app.confirm.open || overlay_properties_hit(mx, my)) {
+            return;
+        }
         if (favourites_band_contains(mx, my)) {
             ptrdiff_t fi = favourites_hit(&favourites, mx, my);
             if (fi >= 0) {
@@ -264,19 +276,23 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
             }
             return;
         }
-        if (!app.confirm.open && !app.props.open) {
-            overlay_open_menu(&app, mx, my);
+        overlay_open_menu(&app, mx, my);
+        if (app.props.open && app.menu.has_target) {
+            app_show_properties(&app);
         }
         return;
     }
 
-    if (overlay_active(&app) && overlay_consume_click(&app, mx, my)) {
+    if (overlay_consume_click(&app, mx, my)) {
         return;
     }
 
     if (favourites_band_contains(mx, my)) {
         ptrdiff_t fi = favourites_hit(&favourites, mx, my);
         if (fi >= 0) {
+            if (app.props.open) {
+                app_show_path_properties(&app, favourites.items[(size_t)fi].path);
+            }
             app_open_path(&app, favourites.items[(size_t)fi].path);
         }
         return;
@@ -287,6 +303,9 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         char tpath[PATH_MAX];
         if (!tree_target_path(&tree, mx, my, tpath)) {
             return;
+        }
+        if (app.props.open) {
+            app_show_path_properties(&app, tpath);
         }
         static double tree_last_time;
         static double tree_last_y = -1.0;
@@ -351,6 +370,11 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     ptrdiff_t hit = listview_hit(&app, mx, my);
+    if (hit >= 0 && app.props.open) {
+        char path[PATH_MAX];
+        path_join(path, app.cwd, app.entries[hit].name);
+        app_show_path_properties(&app, path);
+    }
     bool shift = (mods & GLFW_MOD_SHIFT) != 0;
     bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
 
