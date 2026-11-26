@@ -349,13 +349,10 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
     if (app->n_tabs && g_layout.top >= 144) {
         float w = tab_width(app);
         for (size_t i = 0; i < app->n_tabs; i++) {
-            char name[256];
-            snprintf(name, sizeof name, "%s", path_basename(app->tabs[i]->cwd));
-            size_t n = strlen(name);
-            while (n && text_measure(font, name) > w - 12) { name[--n] = 0; }
             float x = (float)i * w;
             r2d_draw_rect(b, x, 110, w - 2, 34, app->tabs[i] == app->view ? COL_BUTTON_ACTIVE : COL_BUTTON);
-            text_draw(b, font, x + 6, 135, name, COL_TEXT);
+            text_draw_limit(b, font, x + 6, 135, path_basename(app->tabs[i]->cwd),
+                            COL_TEXT, x + w - 6);
         }
         text_draw(b, font, (float)app->n_tabs * w + 12, 135, "+", COL_TEXT);
     }

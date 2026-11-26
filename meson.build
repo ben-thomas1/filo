@@ -78,75 +78,9 @@ executable('filo',
   install: true,
 )
 
-test_path = executable('test_path',
-  'tests/test_path.c',
-  dependencies: filo_core_dep,
-)
-
-test_dir = executable('test_dir',
-  'tests/test_dir.c',
-  dependencies: filo_core_dep,
-)
-
-test_ops = executable('test_ops',
-  'tests/test_ops.c',
-  dependencies: filo_core_dep,
-)
-
-test_info = executable('test_info',
-  'tests/test_info.c',
-  dependencies: filo_core_dep,
-)
-
-test_tree = executable('test_tree',
-  'tests/test_tree.c',
-  dependencies: filo_core_dep,
-)
-
-test_fuzzy = executable('test_fuzzy',
-  'tests/test_fuzzy.c',
-  dependencies: filo_core_dep,
-)
-
-test_watch = executable('test_watch',
-  'tests/test_watch.c',
-  dependencies: filo_core_dep,
-)
-
-test_favourites = executable('test_favourites',
-  'tests/test_favourites.c',
-  dependencies: filo_core_dep,
-)
-
-test_app = executable('test_app',
-  'tests/test_app.c',
-  dependencies: filo_core_dep,
-)
-
-test_renderer2d = executable('test_renderer2d',
-  'tests/test_renderer2d.c',
-  dependencies: filo_core_dep,
-)
-
-test_listview = executable('test_listview',
-  'tests/test_listview.c',
-  dependencies: filo_core_dep,
-)
-
-test_text = executable('test_text',
-  'tests/test_text.c',
-  dependencies: filo_core_dep,
-)
-
-test('path', test_path)
-test('dir', test_dir)
-test('ops', test_ops)
-test('info', test_info)
-test('tree', test_tree)
-test('fuzzy', test_fuzzy)
-test('watch', test_watch)
-test('favourites', test_favourites)
-test('app', test_app)
-test('renderer2d', test_renderer2d)
-test('listview', test_listview)
-test('text', test_text)
+foreach name : ['path', 'dir', 'ops', 'info', 'tree', 'fuzzy', 'watch',
+                'favourites', 'app', 'renderer2d', 'listview', 'text']
+  suite_exe = executable('test_' + name, 'tests/test_' + name + '.c',
+    dependencies: filo_core_dep)
+  test(name, suite_exe)
+endforeach

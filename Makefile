@@ -1,7 +1,4 @@
-CC = clang
-CXX = clang++
-OBJCXX = clang++
-export CC CXX OBJCXX
+export CC = clang
 
 .PHONY: all debug release raddbg clean nuke install
 all: debug
