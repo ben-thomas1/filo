@@ -133,6 +133,16 @@ int main(void) {
     assert(exists(fifo));
     assert(!exists(check));
 
+    TransferProgress progress = { .lock = PTHREAD_MUTEX_INITIALIZER };
+    atomic_store(&progress.cancel, true);
+    assert(fs_transfer(cfile, check, true, &progress) == -1 && errno == ECANCELED);
+    assert(exists(cfile) && !exists(check));
+    atomic_store(&progress.cancel, false);
+    assert(fs_transfer(cfile, check, false, &progress) == 0);
+    assert(atomic_load(&progress.bytes) == 1);
+    pthread_mutex_destroy(&progress.lock);
+    assert(unlink(check) == 0);
+
     /* fs_move within a dir: source gone, dest present */
     char msrc[PATH_MAX];
     char mdst[PATH_MAX];

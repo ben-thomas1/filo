@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <time.h>
 
 App app;
 
@@ -972,9 +973,10 @@ void app_clipboard_set(App *a, ClipMode mode) {
 }
 
 struct PasteJob {
+    TransferProgress progress;
+    struct timespec started;
     atomic_int refs;
     atomic_bool done;
-    atomic_bool cancel;
     atomic_ullong done_count;
     atomic_int err_no;
     char err_name[256];
@@ -989,6 +991,7 @@ struct PasteJob {
 
 static void paste_unref(PasteJob *j) {
     if (atomic_fetch_sub(&j->refs, 1) == 1) {
+        pthread_mutex_destroy(&j->progress.lock);
         free(j);
     }
 }
@@ -1006,7 +1009,7 @@ static void *paste_thread(void *arg) {
     bool same_dir = strcmp(j->source_dir, j->dest_dir) == 0;
 
     for (size_t i = 0; i < j->n; i++) {
-        if (atomic_load(&j->cancel)) {
+        if (atomic_load(&j->progress.cancel)) {
             break;
         }
 
@@ -1031,7 +1034,7 @@ static void *paste_thread(void *arg) {
         char dst[PATH_MAX];
         fs_unique_path(j->dest_dir, j->names[i], dst);
 
-        int rc = j->mode == CLIP_COPY ? fs_copy_recursive(src, dst) : fs_move(src, dst);
+        int rc = fs_transfer(src, dst, j->mode == CLIP_CUT, &j->progress);
         if (rc != 0) {
             if (atomic_load(&j->err_no) == 0) {
                 snprintf(j->err_name, sizeof j->err_name, "%s", j->names[i]);
@@ -1058,7 +1061,14 @@ static void start_paste_job(App *a, const char *src_dir, const char *dest_dir,
 
     atomic_init(&j->refs, 2);
     atomic_init(&j->done, false);
-    atomic_init(&j->cancel, false);
+    atomic_init(&j->progress.cancel, false);
+    atomic_init(&j->progress.bytes, 0);
+    if (pthread_mutex_init(&j->progress.lock, NULL) != 0) {
+        free(j);
+        app_set_status(a, "Cannot initialize transfer");
+        return;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &j->started);
     atomic_init(&j->done_count, 0);
     atomic_init(&j->err_no, 0);
     j->n = n;
@@ -1072,6 +1082,7 @@ static void start_paste_job(App *a, const char *src_dir, const char *dest_dir,
 
     pthread_t tid;
     if (pthread_create(&tid, NULL, paste_thread, j) != 0) {
+        pthread_mutex_destroy(&j->progress.lock);
         free(j);
         app_set_status(a, "Cannot start operation");
         return;
@@ -1106,6 +1117,19 @@ void app_transfer_other(App *a, ClipMode mode) {
     }
 }
 
+void app_cancel_transfer(App *a) {
+    if (a->paste) { atomic_store(&a->paste->progress.cancel, true); }
+}
+
+void app_finish_transfers(App *a) {
+    app_cancel_transfer(a);
+    while (app_paste_active(a)) {
+        struct timespec delay = { .tv_nsec = 1000000 };
+        nanosleep(&delay, NULL);
+    }
+    app_paste_tick(a);
+}
+
 void app_paste_tick(App *a) {
     if (!a || !a->paste) {
         return;
@@ -1113,12 +1137,20 @@ void app_paste_tick(App *a) {
 
     PasteJob *j = a->paste;
     if (!atomic_load(&j->done)) {
-        app_set_status(a, "Pasting %llu/%zu...",
-                       (unsigned long long)atomic_load(&j->done_count), j->n);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double seconds = (double)(now.tv_sec - j->started.tv_sec) + (double)(now.tv_nsec - j->started.tv_nsec) * 1e-9;
+        unsigned long long bytes = atomic_load(&j->progress.bytes);
+        pthread_mutex_lock(&j->progress.lock);
+        app_set_status(a, "Esc to cancel | %llu B | %.1f MiB/s | %llu/%zu | %s", bytes,
+                       seconds > 0 ? (double)bytes / 1048576.0 / seconds : 0,
+                       (unsigned long long)atomic_load(&j->done_count), j->n, path_basename(j->progress.current));
+        pthread_mutex_unlock(&j->progress.lock);
         return;
     }
 
-    bool consume_clip = j->consume_clip;
+    bool canceled = atomic_load(&j->progress.cancel);
+    bool consume_clip = j->consume_clip && !canceled;
     ClipMode mode = j->mode;
     int en = atomic_load(&j->err_no);
     char err_name[256];
@@ -1154,7 +1186,9 @@ void app_paste_tick(App *a) {
 
     app_refresh(a);
     tree_refresh(&tree, a->view->show_hidden);
-    if (en != 0) {
+    if (canceled) {
+        app_set_status(a, "Transfer canceled");
+    } else if (en != 0) {
         app_set_status(a, "%s: %s", err_name, strerror(en));
     } else {
         app_set_status(a, "%s %zu item%s", mode == CLIP_COPY ? "Copied" : "Moved",

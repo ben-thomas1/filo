@@ -87,7 +87,7 @@ int fs_remove_recursive(const char *path) {
     return rmdir(path);
 }
 
-static int copy_file(const char *src, const char *dst, mode_t mode) {
+static int copy_file(const char *src, const char *dst, mode_t mode, TransferProgress *progress) {
     int in = open(src, O_RDONLY);
     if (in < 0) {
         return -1;
@@ -102,6 +102,11 @@ static int copy_file(const char *src, const char *dst, mode_t mode) {
     ssize_t r;
     int rc = 0;
     while ((r = read(in, buf, sizeof buf)) > 0) {
+        if (progress && atomic_load(&progress->cancel)) {
+            errno = ECANCELED;
+            rc = -1;
+            goto done;
+        }
         ssize_t off = 0;
         while (off < r) {
             ssize_t w = write(out, buf + off, (size_t)(r - off));
@@ -110,6 +115,7 @@ static int copy_file(const char *src, const char *dst, mode_t mode) {
                 goto done;
             }
             off += w;
+            if (progress) { atomic_fetch_add(&progress->bytes, (unsigned long long)w); }
         }
     }
     if (r < 0) {
@@ -129,7 +135,13 @@ done:
     return rc;
 }
 
-static int copy_entry(const char *src, const char *dst, bool top) {
+static int copy_entry(const char *src, const char *dst, bool top, TransferProgress *progress) {
+    if (progress) {
+        if (atomic_load(&progress->cancel)) { errno = ECANCELED; return -1; }
+        pthread_mutex_lock(&progress->lock);
+        snprintf(progress->current, sizeof progress->current, "%s", src);
+        pthread_mutex_unlock(&progress->lock);
+    }
     struct stat st;
     if (lstat(src, &st) != 0) {
         return -1;
@@ -207,7 +219,7 @@ static int copy_entry(const char *src, const char *dst, bool top) {
                 rc = -1;
                 break;
             }
-            rc = copy_entry(cs, cd, false);
+            rc = copy_entry(cs, cd, false, progress);
         }
         int err = errno;
         closedir(d);
@@ -219,7 +231,7 @@ static int copy_entry(const char *src, const char *dst, bool top) {
     }
 
     if (S_ISREG(st.st_mode)) {
-        return copy_file(src, dst, st.st_mode);
+        return copy_file(src, dst, st.st_mode, progress);
     }
 
     errno = ENOTSUP;
@@ -227,17 +239,28 @@ static int copy_entry(const char *src, const char *dst, bool top) {
 }
 
 int fs_copy_recursive(const char *src, const char *dst) {
-    return copy_entry(src, dst, true);
+    return copy_entry(src, dst, true, NULL);
 }
 
 int fs_move(const char *src, const char *dst) {
+    return fs_transfer(src, dst, true, NULL);
+}
+
+int fs_transfer(const char *src, const char *dst, bool move, TransferProgress *progress) {
+    if (progress && atomic_load(&progress->cancel)) { errno = ECANCELED; return -1; }
+    if (!move) { return copy_entry(src, dst, true, progress); }
     if (fs_rename(src, dst) == 0) {
         return 0;
     }
     if (errno != EXDEV) {
         return -1;
     }
-    if (fs_copy_recursive(src, dst) != 0) {
+    if (copy_entry(src, dst, true, progress) != 0) {
+        return -1;
+    }
+    if (progress && atomic_load(&progress->cancel)) {
+        (void)fs_remove_recursive(dst);
+        errno = ECANCELED;
         return -1;
     }
     return fs_remove_recursive(src);

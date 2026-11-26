@@ -87,6 +87,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    app_finish_transfers(&app);
     watch_shutdown();
     app_close_properties(&app);
     tree_free(&tree);

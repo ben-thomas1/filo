@@ -167,6 +167,8 @@ void app_props_tick(App *a);
 bool app_props_scanning(const App *a);
 void app_clipboard_set(App *a, ClipMode mode);
 void app_paste(App *a);
+void app_cancel_transfer(App *a);
+void app_finish_transfers(App *a);
 void app_paste_tick(App *a);
 bool app_paste_active(const App *a);
 size_t app_drag_capture(App *a, ptrdiff_t origin);

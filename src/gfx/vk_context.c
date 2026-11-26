@@ -84,6 +84,10 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
     VkContext *c = glfwGetWindowUserPointer(window);
     apply_list_layout(c);
 
+    if (key == GLFW_KEY_ESCAPE && app_paste_active(&app)) {
+        app_cancel_transfer(&app);
+        return;
+    }
     if (overlay_active(&app)) {
         if (key == GLFW_KEY_ESCAPE) {
             overlay_close(&app);
