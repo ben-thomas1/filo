@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
     int exit_code = 0;
     while (!glfwWindowShouldClose(vk.window)) {
         watch_poll(&app);
-        bool busy = app_props_scanning(&app) || app_paste_active(&app) || search_running(app.search);
+        bool busy = app.preview.pending || app_props_scanning(&app) || app_paste_active(&app) || search_running(app.search);
         if (app.dirty || busy || prev_busy) {
             app.dirty = false;
             if (render_frame(&vk) != 0) {

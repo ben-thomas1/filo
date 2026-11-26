@@ -266,8 +266,9 @@ void app_close_tab_at(App *a, size_t i) {
 }
 
 void app_free_tabs(App *a) {
-    preview_free(a->props.preview_worker);
-    a->props.preview_worker = NULL;
+    app_close_preview(a);
+    preview_free(a->preview.worker);
+    a->preview.worker = NULL;
     for (size_t i = 0; i < a->n_tabs; i++) {
         free_tab(a, a->tabs[i]);
     }
@@ -391,7 +392,7 @@ void app_reveal_match(App *a, size_t index) {
             a->view->cursor = (int)i;
             view_entry(a->view, i)->selected = true;
             a->view->scroll_px = i*40;
-            if (a->props.open) { app_show_path_properties(a,path); }
+            app_follow_path(a, path);
             return;
         }
     }
@@ -1126,6 +1127,42 @@ void app_update_selection_properties(App *a) {
     }
 }
 
+void app_show_preview(App *a, const char *path) {
+    PreviewPane *pane = &a->preview;
+    preview_dispose(&pane->file);
+    snprintf(pane->path, sizeof pane->path, "%s", path);
+    pane->open = true;
+    pane->first_row = 0;
+    pane->scroll_remainder = 0;
+    pane->scroll_x = 0;
+    if (!pane->worker) { pane->worker = preview_start(); }
+    preview_request(pane->worker, path);
+    pane->pending = pane->worker != NULL;
+    a->dirty = true;
+}
+
+void app_close_preview(App *a) {
+    preview_request(a->preview.worker, NULL);
+    preview_dispose(&a->preview.file);
+    a->preview.open = false;
+    a->preview.pending = false;
+    a->dirty = true;
+}
+
+void app_preview_tick(App *a) {
+    PreviewPane *pane = &a->preview;
+    if (pane->pending && preview_take(pane->worker, &pane->file)) {
+        pane->pending = false;
+        pane->version++;
+        a->dirty = true;
+    }
+}
+
+void app_follow_path(App *a, const char *path) {
+    if (a->props.open) { app_show_path_properties(a, path); }
+    if (a->preview.open) { app_show_preview(a, path); }
+}
+
 void app_show_properties(App *a) {
     if (!a) {
         return;
@@ -1152,10 +1189,6 @@ void app_show_path_properties(App *a, const char *path) {
         return;
     }
     abandon_scan(&a->props.scan);
-    free(a->props.preview.rgba);
-    a->props.preview = (FilePreview){};
-    a->props.preview_pending = false;
-    preview_request(a->props.preview_worker, NULL);
     FileInfo fi;
     if (fs_collect_info(path, &fi) != 0) {
         a->props.info = fi;
@@ -1164,11 +1197,6 @@ void app_show_path_properties(App *a, const char *path) {
         a->props.n_lines = 2;
     } else {
         a->props.info = fi;
-        if (fi.kind == FI_FILE) {
-            if (!a->props.preview_worker) { a->props.preview_worker = preview_start(); }
-            preview_request(a->props.preview_worker, path);
-            a->props.preview_pending = a->props.preview_worker != NULL;
-        }
         if (fi.kind == FI_DIR) {
             a->props.scan = start_scan(a, path, 1, 0);
         }
@@ -1187,39 +1215,12 @@ void app_close_properties(App *a) {
 
     abandon_scan(&a->props.scan);
     abandon_scan(&a->props.selection_scan);
-    preview_request(a->props.preview_worker, NULL);
-    free(a->props.preview.rgba);
-    a->props.preview = (FilePreview){};
-    a->props.preview_pending = false;
     a->props.open = false;
     a->dirty = true;
 }
 
 void app_props_tick(App *a) {
     if (!a || !a->props.open) { return; }
-    if (a->props.preview_pending && preview_take(a->props.preview_worker, &a->props.preview)) {
-        a->props.preview_pending = false;
-        a->props.preview_version++;
-        char *p = a->props.preview.text;
-        if (*p) {
-            size_t first = a->props.n_lines;
-            size_t count = 0;
-            char excerpt[12][INFO_LINE_MAX];
-            while (*p && count < 12) {
-                size_t n = strcspn(p,"\n");
-                if (n >= INFO_LINE_MAX) { n = INFO_LINE_MAX - 1; }
-                memcpy(excerpt[count],p,n);
-                excerpt[count++][n] = 0;
-                p += n;
-                if (*p == '\n') { p++; }
-            }
-            if (first + count < INFO_MAX_LINES) {
-                memmove(a->props.lines + count,a->props.lines,first * INFO_LINE_MAX);
-                memcpy(a->props.lines,excerpt,count * INFO_LINE_MAX);
-                a->props.n_lines += count;
-            }
-        }
-    }
     DirScan *selection = a->props.selection_scan;
     if (selection) {
         bool done = atomic_load(&selection->done);
@@ -1247,7 +1248,7 @@ void app_props_tick(App *a) {
 }
 
 bool app_props_scanning(const App *a) {
-    return a && a->props.open && (a->props.scan || a->props.selection_scan || a->props.preview_pending);
+    return a && a->props.open && (a->props.scan || a->props.selection_scan);
 }
 
 void app_clipboard_set(App *a, ClipMode mode) {

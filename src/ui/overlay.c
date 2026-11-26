@@ -55,7 +55,7 @@ typedef enum {
     MI_RENAME,
     MI_DELETE,
     MI_ADD_FAV,
-    MI_PROPERTIES,
+    MI_PROPERTIES, MI_PREVIEW,
     MI_NEW_FOLDER,
     MI_NEW_FILE,
 } MenuAction;
@@ -65,7 +65,7 @@ typedef struct {
     const char *label;
 } MenuRow;
 
-#define MENU_MAX_ROWS 15
+#define MENU_MAX_ROWS 16
 
 typedef struct {
     float x, y, w, h;
@@ -89,6 +89,7 @@ static size_t menu_rows(const App *app, MenuRow rows[MENU_MAX_ROWS]) {
             view_entry(app->view, app->menu.target)->type == ENTRY_DIR) {
             rows[n++] = (MenuRow){ MI_ADD_FAV, "Add to Favourites" };
         }
+        rows[n++] = (MenuRow){ MI_PREVIEW, "Preview" };
         rows[n++] = (MenuRow){ MI_PROPERTIES, "Properties" };
     }
     if (app->clip.mode != CLIP_NONE) {
@@ -140,11 +141,17 @@ static Rect name_rect(void) {
 
 static Rect prop_rect(void) {
     ListLayout lay = listview_layout();
-    return (Rect){ lay.viewport_w - lay.properties_w, lay.top, lay.properties_w, lay.viewport_h };
+    return (Rect){ lay.viewport_w - lay.dock_w, lay.top, lay.dock_w, lay.viewport_h - lay.preview_h };
 }
 
-bool overlay_properties_hit(double mx, double my) {
-    return in_rect(prop_rect(), mx, my);
+static Rect preview_rect(void) {
+    ListLayout lay = listview_layout();
+    return (Rect){ lay.viewport_w - lay.dock_w, lay.top + lay.viewport_h - lay.preview_h,
+                   lay.dock_w, lay.preview_h };
+}
+
+bool overlay_dock_hit(double mx, double my) {
+    return in_rect(prop_rect(), mx, my) || in_rect(preview_rect(), mx, my);
 }
 
 static Rect prop_close_rect(Rect panel) {
@@ -316,6 +323,16 @@ static bool consume_menu_click(App *app, double mx, double my) {
         overlay_close(app);
         break;
     }
+    case MI_PREVIEW: {
+        ptrdiff_t i = app->menu.target;
+        app->menu.open = false;
+        if (i >= 0 && (size_t)i < app->view->n_entries) {
+            char path[PATH_MAX];
+            path_join(path, app->view->cwd, view_entry(app->view, i)->name);
+            app_show_preview(app, path);
+        }
+        break;
+    }
     case MI_PROPERTIES:
         app->menu.open = false;
         app_show_properties(app);
@@ -328,6 +345,19 @@ static bool consume_menu_click(App *app, double mx, double my) {
     return true;
 }
 
+enum { PREVIEW_ROW_H = 22, PREVIEW_CELL_W = 12 };
+
+static size_t visible_preview_rows(Rect panel) {
+    float h = prop_content_h(panel);
+    return h >= PREVIEW_ROW_H ? (size_t)(h / PREVIEW_ROW_H) : 1;
+}
+
+static uint64_t binary_last_row(const FilePreview *file, Rect panel) {
+    uint64_t rows = (file->size + 15) / 16;
+    size_t visible = visible_preview_rows(panel);
+    return rows > visible ? rows - visible : 0;
+}
+
 bool overlay_consume_click(App *app, double mx, double my) {
     if (!app) {
         return false;
@@ -338,7 +368,23 @@ bool overlay_consume_click(App *app, double mx, double my) {
     if (app->menu.open) {
         return consume_menu_click(app, mx, my);
     }
-    if (app->props.open && overlay_properties_hit(mx, my)) {
+    if (app->preview.open && in_rect(preview_rect(), mx, my)) {
+        Rect panel = preview_rect();
+        float top = panel.y + PROP_TITLE_H;
+        float h = prop_content_h(panel);
+        if (in_rect(prop_close_rect(panel), mx, my)) {
+            app_close_preview(app);
+        } else if (app->preview.file.binary && binary_last_row(&app->preview.file, panel) &&
+                   mx >= panel.x + panel.w - PROP_SCROLLBAR_W - 2 && my >= top && my < top + h) {
+            double fraction = (my - top) / (h > 1 ? h - 1 : 1);
+            uint64_t last = binary_last_row(&app->preview.file, panel);
+            app->preview.first_row = fraction >= 1 ? last : (uint64_t)(fraction * (double)last);
+            app->preview.scroll_remainder = 0;
+            app->dirty = true;
+        }
+        return true;
+    }
+    if (app->props.open && in_rect(prop_rect(), mx, my)) {
         if (in_rect(prop_close_rect(prop_rect()), mx, my)) {
             app_close_properties(app);
         }
@@ -347,8 +393,38 @@ bool overlay_consume_click(App *app, double mx, double my) {
     return false;
 }
 
-bool overlay_scroll(App *app, double mx, double my, double dy) {
-    if (!app || !app->props.open || !overlay_properties_hit(mx, my)) {
+bool overlay_scroll(App *app, double mx, double my, double dx, double dy) {
+    if (app && app->preview.open && in_rect(preview_rect(), mx, my)) {
+        PreviewPane *pane = &app->preview;
+        FilePreview *p = &pane->file;
+        if (!p->stream) { return true; }
+        Rect panel = preview_rect();
+        size_t visible = visible_preview_rows(panel);
+        pane->scroll_remainder -= dy / PREVIEW_ROW_H;
+        int64_t delta = (int64_t)pane->scroll_remainder;
+        pane->scroll_remainder -= (double)delta;
+        if (delta < 0) {
+            uint64_t back = (uint64_t)-delta;
+            pane->first_row = back < pane->first_row ? pane->first_row - back : 0;
+        } else if (p->binary) {
+            uint64_t last = binary_last_row(p, panel);
+            uint64_t next = pane->first_row + (uint64_t)delta;
+            pane->first_row = next < last ? next : last;
+        } else {
+            char row[PREVIEW_LINE];
+            while (delta-- > 0 && preview_row(p, pane->first_row + visible, row)) {
+                pane->first_row++;
+            }
+        }
+        size_t columns = p->binary ? (p->size > UINT32_MAX ? 75 : 67) : PREVIEW_LINE - 1;
+        float max_x = (float)columns * PREVIEW_CELL_W + 2 * PROP_PAD - panel.w;
+        pane->scroll_x -= (float)dx;
+        if (pane->scroll_x > max_x) { pane->scroll_x = max_x; }
+        if (pane->scroll_x < 0) { pane->scroll_x = 0; }
+        app->dirty = true;
+        return true;
+    }
+    if (!app || !app->props.open || !in_rect(prop_rect(), mx, my)) {
         return false;
     }
 
@@ -480,18 +556,6 @@ static void emit_props(Batch *b, App *app, const Font *font) {
 
     float content_top = panel.y + PROP_TITLE_H;
     float content_h = prop_content_h(panel);
-    FilePreview *image = &app->props.preview;
-    if (image->rgba && content_h > 3 * PROP_LINE_H && panel.w > 2 * PROP_PAD) {
-        float scale = (panel.w - 2 * PROP_PAD) / (float)image->width;
-        float max_h = content_h * 0.35f;
-        if (scale * image->height > max_h) { scale = max_h / image->height; }
-        float height = scale * image->height;
-        r2d_draw_glyph(b,panel.x + PROP_PAD,content_top,scale*image->width,height,
-                       0.5f/ATLAS_W,(ATLAS_H-THUMB_SIZE+0.5f)/ATLAS_H,
-                       (image->width-0.5f)/ATLAS_W,(ATLAS_H-THUMB_SIZE+image->height-0.5f)/ATLAS_H,0xffffffff);
-        content_top += height + PROP_PAD;
-        content_h -= height + PROP_PAD;
-    }
     if (app->props.selection_count > 1) {
         char count[96];
         snprintf(count, sizeof count, "%zu selected | %llu B%s", app->props.selection_count,
@@ -545,6 +609,64 @@ static void emit_props(Batch *b, App *app, const Font *font) {
         }
         float thumb_y = content_top + (app->props.scroll / max_scroll) * (content_h - thumb_h);
         r2d_draw_rect(b, track_x, thumb_y, PROP_SCROLLBAR_W, thumb_h, COL_SCROLL_THUMB);
+    }
+}
+
+static void emit_preview(Batch *b, App *app, const Font *font) {
+    Rect panel = preview_rect();
+    if (panel.w <= 0 || panel.h <= 0) { return; }
+    emit_panel(b, panel, COL_PANEL_BG, COL_PANEL_BORDER);
+    Rect close = prop_close_rect(panel);
+    char title[PATH_MAX + 16];
+    snprintf(title, sizeof title, "Preview: %s", path_basename(app->preview.path));
+    text_draw_limit(b, font, panel.x + PROP_PAD, panel.y + 32, title, COL_TEXT, close.x - 4);
+    emit_button(b, font, close, "Close", COL_BTN, in_rect(close, app->mouse_x, app->mouse_y));
+    float x = panel.x + PROP_PAD;
+    float y = panel.y + PROP_TITLE_H;
+    float h = prop_content_h(panel);
+    float w = panel.w - 2 * PROP_PAD;
+    if (h < PREVIEW_ROW_H || w <= 0) { return; }
+    FilePreview *p = &app->preview.file;
+    if (p->rgba) {
+        float scale = w / p->width;
+        if (scale * p->height > h) { scale = h / p->height; }
+        r2d_draw_glyph(b, x, y, scale*p->width, scale*p->height,
+                       0.5f/ATLAS_W, (ATLAS_H-THUMB_SIZE+0.5f)/ATLAS_H,
+                       (p->width-0.5f)/ATLAS_W, (ATLAS_H-THUMB_SIZE+p->height-0.5f)/ATLAS_H, 0xffffffff);
+        return;
+    }
+    if (!p->stream || !p->size) {
+        const char *message = app->preview.pending ? "Loading..." : p->stream ? "Empty file" : "No file preview";
+        text_draw_limit(b, font, x, y + font->ascent, message, COL_DIM, x + w);
+        return;
+    }
+    size_t rows = visible_preview_rows(panel);
+    if (p->binary) {
+        uint64_t last = binary_last_row(p, panel);
+        if (app->preview.first_row > last) { app->preview.first_row = last; }
+        if (last) {
+            float track = panel.x + panel.w - PROP_SCROLLBAR_W - 2;
+            float thumb = h * (float)((double)rows / ((double)rows + (double)last));
+            if (thumb < 12) { thumb = 12; }
+            float pos = (h - thumb) * (float)((double)app->preview.first_row / (double)last);
+            r2d_draw_rect(b, track, y, PROP_SCROLLBAR_W, h, COL_SCROLL_TRACK);
+            r2d_draw_rect(b, track, y + pos, PROP_SCROLLBAR_W, thumb, COL_SCROLL_THUMB);
+        }
+    }
+    char line[PREVIEW_LINE];
+    for (size_t i = 0; i < rows && preview_row(p, app->preview.first_row + i, line); i++) {
+        float cell = x - app->preview.scroll_x;
+        for (const unsigned char *c = (const unsigned char *)line; *c && cell + PREVIEW_CELL_W <= x + w;
+             c++, cell += PREVIEW_CELL_W) {
+            if (cell < x || *c < 32 || *c > 126) { continue; }
+            const Glyph *g = &font->glyphs[*c - 32];
+            if (g->w <= 0 || g->h <= 0) { continue; }
+            float scale = 0.70f;
+            if (g->w * scale > PREVIEW_CELL_W) { scale = PREVIEW_CELL_W / g->w; }
+            r2d_draw_glyph(b, cell + (PREVIEW_CELL_W - g->w*scale)*0.5f, y + 17 + g->yoff*scale,
+                           g->w*scale, g->h*scale, g->u0, g->v0, g->u1, g->v1, COL_TEXT);
+        }
+        y += PREVIEW_ROW_H;
     }
 }
 
@@ -609,6 +731,7 @@ void overlay_emit(Batch *b, App *app, const Font *font) {
         }
         return;
     }
+    if (app->preview.open) { emit_preview(b, app, font); }
     if (app->props.open) {
         emit_props(b, app, font);
     }

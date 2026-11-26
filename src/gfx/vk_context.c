@@ -31,8 +31,10 @@ static void apply_list_layout(VkContext *c) {
         return;
     }
     float width = (float)c->extent.width;
-    float props_w = app.props.open ? fminf(600, width * 0.38f) : 0;
-    float right = width - props_w;
+    float dock_w = app.preview.open ? fminf(960, width * 0.46f) :
+                   app.props.open ? fminf(600, width * 0.38f) : 0;
+    float side_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f;
+    float right = width - dock_w;
     float mid = (TREE_W + right) * 0.5f;
     float left = app.other && app.focus_right ? mid : TREE_W;
     listview_set_layout((ListLayout){
@@ -44,12 +46,12 @@ static void apply_list_layout(VkContext *c) {
         .x_date = TREE_W + 930.0f,
         .top = 148.0f,
         .viewport_w = (float)c->extent.width,
-        .properties_w = props_w,
-        .viewport_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f,
+        .dock_w = dock_w,
+        .preview_h = app.preview.open ? (app.props.open ? side_h * 0.5f : side_h) : 0,
+        .viewport_h = side_h,
     });
 
     float side_top = 148.0f;
-    float side_h = c->extent.height > 188 ? (float)c->extent.height - 188.0f : 0.0f;
     float fav_h = FAV_HEADER_H + (float)favourites.n * FAV_ROW_H;
     float max_fav = side_h * 0.6f;
     if (fav_h > max_fav) {
@@ -147,7 +149,9 @@ static void key_cb(GLFWwindow *window, int key, int scancode, int action, int mo
     } else if ((mods & GLFW_MOD_CONTROL) && key == GLFW_KEY_Z) {
         app_undo(&app);
     } else if (key == GLFW_KEY_ESCAPE) {
-        if (app.props.open) {
+        if (app.preview.open) {
+            app_close_preview(&app);
+        } else if (app.props.open) {
             app_close_properties(&app);
         } else {
             glfwSetWindowShouldClose(window, GLFW_TRUE);
@@ -227,7 +231,10 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
         app.dirty = true;
         return;
     }
-    if (overlay_active(&app) || overlay_scroll(&app, mx, my, yoffset * 72.0)) {
+    bool shift_wheel = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                       glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+    double dx = (xoffset + (shift_wheel ? yoffset : 0)) * 72.0;
+    if (overlay_active(&app) || overlay_scroll(&app, mx, my, dx, shift_wheel ? 0 : yoffset * 72.0)) {
         return;
     }
     ListLayout lay = listview_layout();
@@ -250,7 +257,7 @@ static void scroll_cb(GLFWwindow *window, double xoffset, double yoffset) {
 }
 
 static void drop_at(double mx, double my) {
-    if (overlay_properties_hit(mx, my)) {
+    if (overlay_dock_hit(mx, my)) {
         return;
     }
     char dest[PATH_MAX];
@@ -311,13 +318,13 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
 
     ListLayout pane = listview_layout();
     if (app.other && !overlay_active(&app) && mx >= TREE_W &&
-        mx < pane.viewport_w - pane.properties_w && my >= pane.top &&
+        mx < pane.viewport_w - pane.dock_w && my >= pane.top &&
         my < pane.top + pane.viewport_h && (mx < pane.x0 || mx >= pane.right)) {
         app_focus_other(&app);
         apply_list_layout(c);
     }
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-        if (app.confirm.open || overlay_properties_hit(mx, my)) {
+        if (app.confirm.open || overlay_dock_hit(mx, my)) {
             return;
         }
         if (favourites_band_contains(mx, my)) {
@@ -329,8 +336,11 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
             return;
         }
         overlay_open_menu(&app, mx, my);
-        if (app.props.open && app.menu.has_target) {
-            app_show_properties(&app);
+        if (app.menu.has_target && (app.props.open || app.preview.open)) {
+            char path[PATH_MAX];
+            path_join(path, app.view->cwd, view_entry(app.view, app.menu.target)->name);
+            app_follow_path(&app, path);
+            if (app.props.open) { app_update_selection_properties(&app); }
         }
         return;
     }
@@ -345,9 +355,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     if (favourites_band_contains(mx, my)) {
         ptrdiff_t fi = favourites_hit(&favourites, mx, my);
         if (fi >= 0) {
-            if (app.props.open) {
-                app_show_path_properties(&app, favourites.items[(size_t)fi].path);
-            }
+            app_follow_path(&app, favourites.items[(size_t)fi].path);
             app_open_path(&app, favourites.items[(size_t)fi].path);
         }
         return;
@@ -359,9 +367,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
         if (!tree_target_path(&tree, mx, my, tpath)) {
             return;
         }
-        if (app.props.open) {
-            app_show_path_properties(&app, tpath);
-        }
+        app_follow_path(&app, tpath);
         static double tree_last_time;
         static double tree_last_y = -1.0;
         double now = glfwGetTime();
@@ -425,10 +431,10 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     }
 
     ptrdiff_t hit = listview_hit(&app, mx, my);
-    if (hit >= 0 && app.props.open) {
+    if (hit >= 0 && (app.props.open || app.preview.open)) {
         char path[PATH_MAX];
         path_join(path, app.view->cwd, view_entry(app.view, hit)->name);
-        app_show_path_properties(&app, path);
+        app_follow_path(&app, path);
     }
     bool shift = (mods & GLFW_MOD_SHIFT) != 0;
     bool ctrl = (mods & GLFW_MOD_CONTROL) != 0;
@@ -1095,9 +1101,10 @@ int render_frame(VkContext *c) {
     if (c->pipeline) {
         apply_list_layout(c);
         app_props_tick(&app);
-        if (app.props.preview.rgba && c->pipeline->preview_version != app.props.preview_version) {
-            if (vk_pipeline_upload_preview(c->pipeline,c,&app.props.preview) != 0) { return -1; }
-            c->pipeline->preview_version = app.props.preview_version;
+        app_preview_tick(&app);
+        if (app.preview.file.rgba && c->pipeline->preview_version != app.preview.version) {
+            if (vk_pipeline_upload_preview(c->pipeline,c,&app.preview.file) != 0) { return -1; }
+            c->pipeline->preview_version = app.preview.version;
         }
         app_paste_tick(&app);
         Batch b = vk_pipeline_begin_batch(c->pipeline, f);
@@ -1108,7 +1115,7 @@ int render_frame(VkContext *c) {
                 ListLayout focused = listview_layout();
                 ListLayout peer = focused;
                 peer.x0 = app.focus_right ? TREE_W : focused.right;
-                peer.right = app.focus_right ? focused.x0 : focused.viewport_w - focused.properties_w;
+                peer.right = app.focus_right ? focused.x0 : focused.viewport_w - focused.dock_w;
                 peer.x_name = peer.x0 + 22;
                 listview_set_layout(peer);
                 DirectoryView *view = app.view;

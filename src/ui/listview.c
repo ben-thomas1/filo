@@ -130,7 +130,7 @@ void listview_emit(Batch *b, App *app) {
     ptrdiff_t hover = overlay_up ? -1 : listview_hit(app, app->mouse_x, app->mouse_y);
 
     float bx = g_layout.x0;
-    float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w;
+    float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.dock_w;
     float bw = right - bx;
     if (bw < 0.0f) {
         bw = 0.0f;
@@ -483,7 +483,7 @@ void listview_emit_rows(Batch *b, App *app, const Font *font) {
         if (is_cut_source(app, e->name)) {
             name_col = COL_DIM;
         }
-        float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w;
+        float right = g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.dock_w;
         if (app->other) {
             text_draw_limit(b, font, g_layout.x_name, baseline, e->name, name_col, right - 4);
             continue;
@@ -511,7 +511,7 @@ void listview_emit_text(Batch *b, App *app, const Font *font) {
 
 ptrdiff_t listview_hit(const App *app, double mx, double my) {
     if (!app || g_layout.row_h <= 0.0f || mx < g_layout.x0 ||
-        mx >= (g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.properties_w) || my < g_layout.top ||
+        mx >= (g_layout.right ? g_layout.right : g_layout.viewport_w - g_layout.dock_w) || my < g_layout.top ||
         my >= g_layout.top + g_layout.viewport_h) {
         return -1;
     }
@@ -547,6 +547,11 @@ void listview_move_cursor(App *app, ptrdiff_t delta) {
     }
 
     app->view->cursor = (int)cursor;
+    if (app->preview.open) {
+        char path[PATH_MAX];
+        path_join(path, app->view->cwd, view_entry(app->view, cursor)->name);
+        app_show_preview(app, path);
+    }
     keep_cursor_visible(app);
     app->dirty = true;
 }

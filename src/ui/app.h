@@ -46,15 +46,22 @@ typedef struct {
     FileInfo info;
     DirScan *scan;
     DirScan *selection_scan;
-    PreviewWorker *preview_worker;
-    FilePreview preview;
-    bool preview_pending;
-    uint64_t preview_version;
     size_t selection_count;
     unsigned long long selection_bytes;
     char lines[INFO_MAX_LINES][INFO_LINE_MAX];
     size_t n_lines;
 } Properties;
+
+typedef struct {
+    bool open, pending;
+    char path[PATH_MAX];
+    PreviewWorker *worker;
+    FilePreview file;
+    uint64_t version;
+    uint64_t first_row;
+    double scroll_remainder;
+    float scroll_x;
+} PreviewPane;
 
 typedef enum {
     CLIP_NONE,
@@ -142,6 +149,7 @@ typedef struct {
     ContextMenu menu;
     ConfirmDialog confirm;
     Properties props;
+    PreviewPane preview;
     Clipboard clip;
     PasteJob *paste;
     Drag drag;
@@ -192,6 +200,10 @@ void app_delete_targets(App *a);
 bool app_capture_delete_targets(App *a, ptrdiff_t target);
 void app_undo(App *a);
 bool app_can_undo(const App *a);
+void app_show_preview(App *a, const char *path);
+void app_close_preview(App *a);
+void app_preview_tick(App *a);
+void app_follow_path(App *a, const char *path);
 void app_show_properties(App *a);
 void app_show_path_properties(App *a, const char *path);
 void app_close_properties(App *a);

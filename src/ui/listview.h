@@ -17,7 +17,8 @@ typedef struct {
     float top;
     float viewport_w;
     float viewport_h;
-    float properties_w;
+    float dock_w;
+    float preview_h;
 } ListLayout;
 
 typedef enum {

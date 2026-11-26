@@ -3,6 +3,7 @@
 #include <png.h>
 #include <turbojpeg.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -73,6 +74,30 @@ static void read_jpeg(FilePreview *out, int fd, size_t bytes) {
     free(data);
 }
 
+static bool looks_like_text(const unsigned char *s, size_t n, bool more) {
+    for (size_t i = 0; i < n;) {
+        unsigned ch = s[i++];
+        if (ch < 128) {
+            if ((ch < 32 && ch != '\n' && ch != '\t' && ch != '\r') || ch == 127) {
+                return false;
+            }
+            continue;
+        }
+        if (ch < 0xc2 || ch > 0xf4) { return false; }
+        unsigned tail = ch < 0xe0 ? 1 : ch < 0xf0 ? 2 : 3;
+        for (unsigned j = 0; j < tail; j++) {
+            if (i == n) { return more; }
+            unsigned next = s[i++];
+            if (next < 0x80 || next > 0xbf ||
+                (j == 0 && ((ch == 0xe0 && next < 0xa0) || (ch == 0xed && next >= 0xa0) ||
+                            (ch == 0xf0 && next < 0x90) || (ch == 0xf4 && next >= 0x90)))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void preview_read(const char *path, FilePreview *out) {
     *out = (FilePreview){};
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
@@ -81,21 +106,93 @@ void preview_read(const char *path, FilePreview *out) {
     if (fstat(fd,&st) || !S_ISREG(st.st_mode)) { close(fd); return; }
     FILE *fp = fdopen(fd,"rb");
     if (!fp) { close(fd); return; }
-    unsigned char head[PREVIEW_TEXT];
-    size_t n = fread(head,1,sizeof head-1,fp);
+    unsigned char head[4096];
+    size_t n = fread(head,1,sizeof head,fp);
+    out->size = (uint64_t)st.st_size;
     if (n >= 8 && !png_sig_cmp(head,0,8)) {
         rewind(fp);
         read_png(out,fp);
+        out->binary = true;
     } else if (n >= 2 && head[0]==0xff && head[1]==0xd8) {
         if (st.st_size > 0 && st.st_size <= 64*1024*1024) { read_jpeg(out, fd, (size_t)st.st_size); }
+        out->binary = true;
     } else {
-        bool text = n > 0;
-        for (size_t i = 0; i < n; i++) {
-            if (head[i] < 32 && head[i] != '\n' && head[i] != '\t' && head[i] != '\r') { text = false; break; }
-        }
-        if (text) { memcpy(out->text,head,n); out->text[n] = 0; }
+        out->binary = !looks_like_text(head, n, out->size > n);
     }
-    fclose(fp);
+    if (out->rgba) {
+        fclose(fp);
+    } else {
+        rewind(fp);
+        out->stream = fp;
+    }
+}
+
+void preview_dispose(FilePreview *p) {
+    if (p->stream) { fclose(p->stream); }
+    free(p->text_offsets);
+    free(p->rgba);
+    *p = (FilePreview){};
+}
+
+static bool text_row(FilePreview *p, uint64_t row, char out[PREVIEW_LINE]) {
+    if (!p->size) { return false; }
+    size_t index = row < p->n_offsets ? (size_t)row : p->n_offsets;
+    uint64_t offset = index ? p->text_offsets[index - 1] : 0;
+    if (offset >= p->size || fseeko(p->stream, (off_t)offset, SEEK_SET)) { return false; }
+    for (;;) {
+        size_t n = 0;
+        while (n < PREVIEW_LINE - 1 && offset < p->size) {
+            int c = fgetc(p->stream);
+            if (c == EOF) { p->size = offset; break; }
+            offset++;
+            if (c == '\n' || c == '\r') {
+                if (c == '\r') {
+                    int next = fgetc(p->stream);
+                    if (next == '\n') { offset++; }
+                    else if (next != EOF) { ungetc(next, p->stream); }
+                }
+                break;
+            }
+            out[n++] = c == '\t' ? ' ' : (char)c;
+        }
+        out[n] = 0;
+        if (index == p->n_offsets) {
+            if (index == p->capacity) {
+                size_t cap = p->capacity ? 2 * p->capacity : 64;
+                uint64_t *offsets = realloc(p->text_offsets, cap * sizeof *offsets);
+                if (!offsets) { return false; }
+                p->text_offsets = offsets;
+                p->capacity = cap;
+            }
+            p->text_offsets[p->n_offsets++] = offset;
+        }
+        if (index == row) { return true; }
+        if (offset >= p->size) { return false; }
+        index++;
+    }
+}
+
+bool preview_row(FilePreview *p, uint64_t row, char out[PREVIEW_LINE]) {
+    if (!p->stream) { return false; }
+    if (!p->binary) { return text_row(p, row, out); }
+    if (!p->size || row > (p->size - 1) / 16) { return false; }
+    uint64_t offset = row * 16;
+    if (ftello(p->stream) != (off_t)offset && fseeko(p->stream, (off_t)offset, SEEK_SET)) { return false; }
+    unsigned char bytes[16];
+    size_t n = fread(bytes, 1, sizeof bytes, p->stream);
+    if (!n) { return false; }
+    static const char hex[] = "0123456789abcdef";
+    char *hex_col = out + snprintf(out, PREVIEW_LINE, "%08" PRIx64 ": ", offset);
+    memset(hex_col, ' ', 41);
+    char *ascii = hex_col + 41;
+    for (size_t i = 0; i < n; i++) {
+        size_t j = 2 * i + i / 2;
+        hex_col[j] = hex[bytes[i] >> 4];
+        hex_col[j + 1] = hex[bytes[i] & 15];
+        ascii[i] = bytes[i] >= 32 && bytes[i] <= 126 ? (char)bytes[i] : '.';
+    }
+    ascii[n] = 0;
+    return true;
 }
 
 struct PreviewWorker {
@@ -124,7 +221,7 @@ static void *worker_run(void *arg) {
         if (w->version == version && !w->stop) {
             w->result = result;
             w->ready = true;
-        } else { free(result.rgba); }
+        } else { preview_dispose(&result); }
     }
     pthread_mutex_unlock(&w->lock);
     return NULL;
@@ -147,8 +244,7 @@ PreviewWorker *preview_start(void) {
 void preview_request(PreviewWorker *w, const char *path) {
     if (!w) { return; }
     pthread_mutex_lock(&w->lock);
-    free(w->result.rgba);
-    w->result = (FilePreview){};
+    preview_dispose(&w->result);
     w->version++;
     w->ready = false;
     w->pending = path != NULL;
@@ -179,6 +275,6 @@ void preview_free(PreviewWorker *w) {
     pthread_join(w->thread,NULL);
     pthread_cond_destroy(&w->changed);
     pthread_mutex_destroy(&w->lock);
-    free(w->result.rgba);
+    preview_dispose(&w->result);
     free(w);
 }

@@ -2,6 +2,7 @@
 #include "fs/ops.h"
 #include "ui/app.h"
 #include "ui/favourites.h"
+#include "ui/listview.h"
 #include "ui/overlay.h"
 
 #include <assert.h>
@@ -251,15 +252,37 @@ int main(void) {
     app_show_properties(&a);
     assert(a.props.open);
     assert(a.props.n_lines > 0);
-    for (int i = 0; i < 5000 && a.props.preview_pending; i++) { app_props_tick(&a); usleep(1000); }
-    assert(!strcmp(a.props.lines[0],"x"));
+    assert(!a.preview.open);
+    app_show_preview(&a, visible);
+    for (int i = 0; i < 5000 && a.preview.pending; i++) { app_preview_tick(&a); usleep(1000); }
+    char line[PREVIEW_LINE];
+    assert(preview_row(&a.preview.file, 0, line) && !strcmp(line,"x"));
+    assert(strcmp(a.props.lines[0],"x"));
     assert(!overlay_active(&a));
     assert(!overlay_consume_click(&a, 0, 0));
     overlay_open_menu(&a, 0, 0);
     overlay_close(&a);
     assert(a.props.open);
     app_close_properties(&a);
-    assert(!a.props.open);
+    assert(!a.props.open && a.preview.open);
+    char binary[PATH_MAX];
+    snprintf(binary, sizeof binary, "%s/data.bin", root);
+    int fd = open(binary, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && pwrite(fd, "AB\0Z", 4, 2048) == 4 && close(fd) == 0);
+    app_follow_path(&a, binary);
+    for (int i = 0; i < 5000 && a.preview.pending; i++) { app_preview_tick(&a); usleep(1000); }
+    assert(!a.props.open && a.preview.file.binary);
+    assert(preview_row(&a.preview.file, 128, line));
+    assert(!strcmp(line, "00000800: 4142 005a                                AB.Z"));
+    ListLayout layout = listview_layout();
+    listview_set_layout((ListLayout){ .row_h = 40, .top = 148, .viewport_w = 1024,
+        .viewport_h = 480, .dock_w = 450, .preview_h = 480 });
+    assert(!overlay_scroll(&a, 500, 300, 0, -72));
+    assert(overlay_scroll(&a, 650, 300, 0, -72) && a.preview.first_row == 3);
+    assert(overlay_scroll(&a, 650, 300, -72, 0) && a.preview.scroll_x > 0);
+    assert(overlay_consume_click(&a, 950, 170) && !a.preview.open);
+    listview_set_layout(layout);
+    assert(unlink(binary) == 0);
 
     char inner[PATH_MAX];
     snprintf(inner, sizeof inner, "%s/inner.txt", sub);
