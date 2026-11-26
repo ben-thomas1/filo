@@ -42,6 +42,9 @@ typedef struct {
     float max_scroll;
     FileInfo info;
     DirScan *scan;
+    DirScan *selection_scan;
+    size_t selection_count;
+    unsigned long long selection_bytes;
     char lines[INFO_MAX_LINES][INFO_LINE_MAX];
     size_t n_lines;
 } Properties;
@@ -168,6 +171,7 @@ bool app_can_undo(const App *a);
 void app_show_properties(App *a);
 void app_show_path_properties(App *a, const char *path);
 void app_close_properties(App *a);
+void app_update_selection_properties(App *a);
 void app_props_tick(App *a);
 bool app_props_scanning(const App *a);
 void app_clipboard_set(App *a, ClipMode mode);

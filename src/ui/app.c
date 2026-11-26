@@ -88,6 +88,7 @@ static int load_entries(App *a) {
     }
 
     apply_filter(a);
+    app_update_selection_properties(a);
     a->view->scroll_px = 0;
     a->view->cursor = a->view->n_entries > 0 ? 0 : -1;
     a->status[0] = '\0';
@@ -964,7 +965,8 @@ struct DirScan {
     atomic_ullong dir_count;
     atomic_bool done;
     atomic_bool cancel;
-    char root[PATH_MAX];
+    size_t n_roots;
+    char roots[][PATH_MAX];
 };
 
 static void scan_unref(DirScan *s) {
@@ -1014,43 +1016,73 @@ static void scan_walk(const char *path, DirScan *s) {
 
 static void *scan_thread(void *arg) {
     DirScan *s = arg;
-    scan_walk(s->root, s);
+    for (size_t i = 0; i < s->n_roots && !atomic_load(&s->cancel); i++) {
+        scan_walk(s->roots[i], s);
+    }
     atomic_store(&s->done, true);
     scan_unref(s);
     return NULL;
 }
 
-static void props_abandon_scan(App *a) {
-    if (a->props.scan) {
-        atomic_store(&a->props.scan->cancel, true);
-        scan_unref(a->props.scan);
-        a->props.scan = NULL;
+static void abandon_scan(DirScan **slot) {
+    if (*slot) {
+        atomic_store(&(*slot)->cancel, true);
+        scan_unref(*slot);
+        *slot = NULL;
     }
 }
 
-static void props_start_scan(App *a, const char *path) {
-    DirScan *s = calloc(1, sizeof *s);
+static DirScan *start_scan(App *a, const char *path, size_t directories, unsigned long long bytes) {
+    DirScan *s = calloc(1, sizeof *s + directories * sizeof *s->roots);
     if (!s) {
-        a->props.info.u.dir.scanned = true;  // no scan; show zeros as final
-        return;
+        app_set_status(a, "Cannot allocate directory scan");
+        return NULL;
     }
 
     atomic_init(&s->refs, 2);  // one for app, one for the worker
-    atomic_init(&s->total_bytes, 0);
+    atomic_init(&s->total_bytes, bytes);
     atomic_init(&s->file_count, 0);
     atomic_init(&s->dir_count, 0);
     atomic_init(&s->done, false);
     atomic_init(&s->cancel, false);
-    snprintf(s->root, sizeof s->root, "%s", path);
+    if (path) {
+        snprintf(s->roots[0], PATH_MAX, "%s", path);
+        s->n_roots = 1;
+    } else {
+        for (size_t i = 0; i < a->view->n_entries; i++) {
+            Entry *entry = &a->view->entries[i];
+            if (entry->selected && S_ISDIR(entry->mode)) {
+                path_join(s->roots[s->n_roots++], a->view->cwd, entry->name);
+            }
+        }
+    }
 
     pthread_t tid;
     if (pthread_create(&tid, NULL, scan_thread, s) != 0) {
-        a->props.info.u.dir.scanned = true;
-        free(s);  // refs were 2 but no worker exists; sole owner frees
-        return;
+        app_set_status(a, "Cannot start directory scan");
+        free(s);
+        return NULL;
     }
     pthread_detach(tid);
-    a->props.scan = s;
+    return s;
+}
+
+void app_update_selection_properties(App *a) {
+    abandon_scan(&a->props.selection_scan);
+    a->props.selection_count = 0;
+    a->props.selection_bytes = 0;
+    if (!a->props.open) { return; }
+    size_t dirs = 0;
+    for (size_t i = 0; i < a->view->n_entries; i++) {
+        Entry *e = &a->view->entries[i];
+        if (!e->selected) { continue; }
+        a->props.selection_count++;
+        if (S_ISDIR(e->mode)) { dirs++; }
+        else { a->props.selection_bytes += (unsigned long long)e->size; }
+    }
+    if (a->props.selection_count > 1 && dirs) {
+        a->props.selection_scan = start_scan(a, NULL, dirs, a->props.selection_bytes);
+    }
 }
 
 void app_show_properties(App *a) {
@@ -1069,13 +1101,16 @@ void app_show_properties(App *a) {
     char p[PATH_MAX];
     path_join(p, a->view->cwd, a->view->entries[target].name);
     app_show_path_properties(a, p);
+    app_update_selection_properties(a);
 }
 
 void app_show_path_properties(App *a, const char *path) {
+    abandon_scan(&a->props.selection_scan);
+    a->props.selection_count = 0;
     if (a->props.open && a->props.scan && strcmp(a->props.info.path, path) == 0) {
         return;
     }
-    props_abandon_scan(a);
+    abandon_scan(&a->props.scan);
     FileInfo fi;
     if (fs_collect_info(path, &fi) != 0) {
         a->props.info = fi;
@@ -1085,7 +1120,7 @@ void app_show_path_properties(App *a, const char *path) {
     } else {
         a->props.info = fi;
         if (fi.kind == FI_DIR) {
-            props_start_scan(a, path);
+            a->props.scan = start_scan(a, path, 1, 0);
         }
         a->props.n_lines = fs_format_info(&a->props.info, a->props.lines, INFO_MAX_LINES);
     }
@@ -1100,13 +1135,24 @@ void app_close_properties(App *a) {
         return;
     }
 
-    props_abandon_scan(a);
+    abandon_scan(&a->props.scan);
+    abandon_scan(&a->props.selection_scan);
     a->props.open = false;
     a->dirty = true;
 }
 
 void app_props_tick(App *a) {
-    if (!a || !a->props.open || !a->props.scan) {
+    if (!a || !a->props.open) { return; }
+    DirScan *selection = a->props.selection_scan;
+    if (selection) {
+        bool done = atomic_load(&selection->done);
+        a->props.selection_bytes = atomic_load(&selection->total_bytes);
+        if (done) {
+            a->props.selection_scan = NULL;
+            scan_unref(selection);
+        }
+    }
+    if (!a->props.scan) {
         return;
     }
 
@@ -1124,7 +1170,7 @@ void app_props_tick(App *a) {
 }
 
 bool app_props_scanning(const App *a) {
-    return a && a->props.open && a->props.scan && !atomic_load(&a->props.scan->done);
+    return a && a->props.open && (a->props.scan || a->props.selection_scan);
 }
 
 void app_clipboard_set(App *a, ClipMode mode) {

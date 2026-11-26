@@ -475,6 +475,15 @@ static void emit_props(Batch *b, App *app, const Font *font) {
 
     float content_top = panel.y + PROP_TITLE_H;
     float content_h = prop_content_h(panel);
+    if (app->props.selection_count > 1) {
+        char count[96];
+        snprintf(count, sizeof count, "%zu selected | %llu B%s", app->props.selection_count,
+                 app->props.selection_bytes, app->props.selection_scan ? " (scanning)" : "");
+        text_draw_limit(b, font, panel.x + PROP_PAD, content_top + font->ascent,
+                        count, COL_TEXT, panel.x + panel.w - 4);
+        content_top += PROP_LINE_H;
+        content_h -= PROP_LINE_H;
+    }
     float content_bottom = content_top + content_h;
     float x = panel.x + PROP_PAD;
 

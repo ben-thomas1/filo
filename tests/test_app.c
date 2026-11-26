@@ -278,6 +278,17 @@ int main(void) {
     assert(a.props.info.u.dir.file_count == 1);
     assert(a.props.info.u.dir.dir_count == 0);
     assert(a.props.info.u.dir.total_bytes == 1);
+    for (size_t i = 0; i < a.view->n_entries; i++) {
+        a.view->entries[i].selected = !strcmp(a.view->entries[i].name,"sub") ||
+                                     !strcmp(a.view->entries[i].name,"visible.txt");
+    }
+    app_update_selection_properties(&a);
+    for (int i = 0; i < 5000 && a.props.selection_scan; i++) {
+        app_props_tick(&a);
+        usleep(1000);
+    }
+    assert(a.props.selection_count == 2 && a.props.selection_bytes == 2);
+    for (size_t i = 0; i < a.view->n_entries; i++) { a.view->entries[i].selected = false; }
     app_show_path_properties(&a, sub);
     app_show_path_properties(&a, visible);
     app_props_tick(&a);

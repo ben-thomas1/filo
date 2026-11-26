@@ -557,6 +557,7 @@ void listview_click(App *app, double mx, double my, bool shift, bool ctrl) {
     }
 
     app->view->cursor = (int)i;
+    app_update_selection_properties(app);
     keep_cursor_visible(app);
     app->dirty = true;
 }

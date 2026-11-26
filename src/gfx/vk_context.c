@@ -440,6 +440,7 @@ static void mouse_button_cb(GLFWwindow *window, int button, int action, int mods
     app.drag.press_x = mx;
     app.drag.press_y = my;
     if (!shift && !ctrl && app.view->entries[hit].selected) {
+        app_update_selection_properties(&app);
         app.drag.collapse_on_release = true;  // keep selection for a possible multi-drag
     } else {
         listview_click(&app, mx, my, shift, ctrl);
