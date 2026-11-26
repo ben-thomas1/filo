@@ -167,6 +167,7 @@ void app_transfer_other(App *a, ClipMode mode);
 void app_new_tab(App *a);
 void app_select_tab(App *a, size_t index);
 void app_close_tab(App *a);
+void app_close_tab_at(App *a, size_t index);
 void app_free_tabs(App *a);
 void app_enter_dir(App *a, const char *name);
 void app_open_path(App *a, const char *abs_path);

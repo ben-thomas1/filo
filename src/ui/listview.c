@@ -49,6 +49,10 @@ enum {
     TOOLBAR_H = 42,
     PATH_Y = 62,
     PATH_H = 40,
+    TAB_Y = 110,
+    TAB_H = 34,
+    TAB_GAP = 2,
+    TAB_CLOSE_W = 30,
 };
 
 static ListLayout g_layout = {
@@ -273,15 +277,28 @@ static float tab_width(const App *a) {
     return w < 180.0f ? w : 180.0f;
 }
 
+static float tab_close_width(const App *a, float w) {
+    if (a->n_tabs == 1) {
+        return 0;
+    }
+    return clampf((w - TAB_GAP) * 0.5f, 0, TAB_CLOSE_W);
+}
+
 bool listview_tab_click(App *a, double mx, double my) {
-    if (my < 110 || my >= 144 || mx < 0 || a->n_tabs == 0) {
+    if (g_layout.top < TAB_Y + TAB_H || my < TAB_Y || my >= TAB_Y + TAB_H ||
+        mx < 0 || a->n_tabs == 0) {
         return false;
     }
     float w = tab_width(a);
     if (w <= 0) { return false; }
     size_t index = (size_t)(mx / w);
     if (index < a->n_tabs) {
-        app_select_tab(a, index);
+        float right = (float)(index + 1) * w - TAB_GAP;
+        if (mx < right && mx >= right - tab_close_width(a, w)) {
+            app_close_tab_at(a, index);
+        } else if (mx < right) {
+            app_select_tab(a, index);
+        }
     } else if (mx < w * (float)a->n_tabs + 44) {
         app_new_tab(a);
     }
@@ -346,13 +363,27 @@ static void emit_chrome(Batch *b, App *app, const Font *font) {
         emit_button(b, font, &BUTTONS[i], app);
     }
 
-    if (app->n_tabs && g_layout.top >= 144) {
+    if (app->n_tabs && g_layout.top >= TAB_Y + TAB_H) {
         float w = tab_width(app);
+        float close_w = tab_close_width(app, w);
         for (size_t i = 0; i < app->n_tabs; i++) {
             float x = (float)i * w;
-            r2d_draw_rect(b, x, 110, w - 2, 34, app->tabs[i] == app->view ? COL_BUTTON_ACTIVE : COL_BUTTON);
+            float right = (float)(i + 1) * w - TAB_GAP;
+            float close_x = right - close_w;
+            r2d_draw_rect(b, x, TAB_Y, w - TAB_GAP, TAB_H, app->tabs[i] == app->view ? COL_BUTTON_ACTIVE : COL_BUTTON);
             text_draw_limit(b, font, x + 6, 135, path_basename(app->tabs[i]->cwd),
-                            COL_TEXT, x + w - 6);
+                            COL_TEXT, close_x - 4);
+            if (close_w > 0) {
+                bool hover = !app->menu.open && !app->confirm.open &&
+                             app->mouse_x >= close_x && app->mouse_x < right &&
+                             app->mouse_y >= TAB_Y && app->mouse_y < TAB_Y + TAB_H;
+                if (hover) {
+                    r2d_draw_rect(b, close_x, TAB_Y, close_w, TAB_H, COL_HOVER);
+                }
+                float glyph_w = text_measure(font, "x");
+                text_draw_limit(b, font, close_x + clampf((close_w - glyph_w) * 0.5f, 0, close_w),
+                                135, "x", hover ? COL_TEXT : COL_DIM, right);
+            }
         }
         text_draw(b, font, (float)app->n_tabs * w + 12, 135, "+", COL_TEXT);
     }

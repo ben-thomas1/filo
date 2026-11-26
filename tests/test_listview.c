@@ -124,6 +124,28 @@ int main(void) {
     listview_activate(&a, sub_i);
     assert(strcmp(a.view->cwd, sub) == 0);
 
+    ListLayout layout = listview_layout();
+    layout.viewport_w = 640;
+    layout.top = 148;
+    listview_set_layout(layout);
+    DirectoryView *first = a.view;
+    app_new_tab(&a);
+    app_new_tab(&a);
+    DirectoryView *third = a.view;
+    app_toggle_split(&a);
+    assert(a.other == first);
+    assert(listview_tab_click(&a, 350, 127));  // background tab
+    assert(a.n_tabs == 2 && a.view == third && a.other == first);
+    assert(listview_tab_click(&a, 10, 127));   // label switches focus
+    assert(a.view == first && a.other == third);
+    assert(listview_tab_click(&a, 350, 127));  // close the other pane
+    assert(a.n_tabs == 1 && a.view == first && a.other == NULL);
+    assert(listview_tab_click(&a, 170, 127));  // last tab stays open
+    assert(a.n_tabs == 1 && a.view == first);
+    app_new_tab(&a);
+    assert(listview_tab_click(&a, 350, 127));  // active tab
+    assert(a.n_tabs == 1 && a.view == first);
+    app_free_tabs(&a);
     arena_destroy(&arena);
 
     assert(unlink(a_file) == 0);

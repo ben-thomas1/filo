@@ -242,19 +242,27 @@ void app_toggle_split(App *a) {
 }
 
 void app_close_tab(App *a) {
-    if (a->n_tabs == 1) {
+    for (size_t i = 0; i < a->n_tabs; i++) {
+        if (a->tabs[i] == a->view) {
+            app_close_tab_at(a, i);
+            return;
+        }
+    }
+}
+
+void app_close_tab_at(App *a, size_t i) {
+    if (a->n_tabs <= 1 || i >= a->n_tabs) {
         return;
     }
-    size_t i = 0;
-    while (a->tabs[i] != a->view) {
-        i++;
+    DirectoryView *old = a->tabs[i];
+    if (old == a->view) {
+        app_select_tab(a, i ? i - 1 : 1);
     }
-    DirectoryView *old = a->view;
-    app_select_tab(a, i ? i - 1 : 1);
     a->n_tabs--;
     memmove(a->tabs + i, a->tabs + i + 1, (a->n_tabs - i) * sizeof *a->tabs);
     if (a->other == old) { a->other = NULL; a->focus_right = false; }
     free_tab(a, old);
+    a->dirty = true;
 }
 
 void app_free_tabs(App *a) {
